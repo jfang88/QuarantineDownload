@@ -48,7 +48,7 @@ def create_mock_endpoints_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     # 2. Mock Protected Production Log Source (Domain 2 — svc-collector only)
     # ------------------------------------------------------------------
-    @app.get("/mock-production/{filename}")
+    @app.get("/mock-production/{filename:path}")
     def collect_mock_production(
         filename: str,
         x_service_identity: str = Header(default=""),
@@ -59,7 +59,12 @@ def create_mock_endpoints_app(settings: Settings | None = None) -> FastAPI:
                 detail="Access denied: only least-privilege svc-collector may read mock-production",
             )
         allowed_scopes = set(cfg.release_policy().get("allowed_source_scopes", []))
-        if filename not in allowed_scopes:
+        is_browser_upload = (
+            filename.startswith("browser-uploads/")
+            and len(filename.split("/")) == 2
+            and ".." not in filename.split("/")
+        )
+        if filename not in allowed_scopes and not is_browser_upload:
             raise HTTPException(
                 status_code=403,
                 detail=f"Scope denied: '{filename}' is outside approved collection scope",

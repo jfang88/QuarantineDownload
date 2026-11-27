@@ -87,5 +87,23 @@ docker compose --profile enterprise-idp up --build -d
 
 | Control Plane | Criteria Covered | Automated Test |
 |---|---|---|
-| **Domain 1: Artifact Ingress** | `POC-01`..`POC-14` + Zip-Slip + Live Storage Hash Integrity | `tests/test_poc_acceptance.py::test_domain1_*` |
-| **Domain 2: Data Release** | `AC-DR-01`..`AC-DR-18` (DLP masking, lineage, hash/dest sub, `0444` inert script, legal hold, vendor return) | `tests/test_poc_acceptance.py::test_domain2_*` |
+| **Domain 1: Artifact Ingress** | `POC-01`..`POC-14` + Direct Browser File Upload + Zip-Slip + Live Storage Hash Integrity | `tests/test_poc_acceptance.py::test_domain1_*`, `test_browser_file_upload_*` |
+| **Domain 2: Data Release** | `AC-DR-01`..`AC-DR-18` + Direct Browser File Upload & Sanitized Preview | `tests/test_poc_acceptance.py::test_domain2_*`, `test_browser_file_upload_*` |
+
+---
+
+## Pre-Configured Test Users & Keycloak Support
+
+All 7 human test personas (plus 7 least-privilege non-human service accounts) are pre-configured in **both**:
+1. **Default `lite` / Codespaces mode (`OIDC_MODE=builtin` in `app/oidc.py`):** Zero-JVM RS256 OIDC JWT issuer with instant 1-click persona switching in the top-right Workbench header.
+2. **Full Keycloak 26 container (`docker compose --profile enterprise-idp up -d`):** Automatically imports [`config/keycloak/realm-export.json`](config/keycloak/realm-export.json) (`package-intake-poc` realm on port `8082`, demo password `demo-poc-only-change-me`).
+
+| Username | Role | What This User Can Do |
+|---|---|---|
+| `requester1` | `requestor` | Submit URL or browser-uploaded requests; download `APPROVED` artifacts; cannot self-approve |
+| `requester2` | `requestor` | Second requester persona for multi-user intake/release testing |
+| `sourceowner1` | `source_owner` | Approve Stage 1 collection of operational files in Domain 2 |
+| `approver1` | `approver` | Approve Domain 1 fetch & promotion; approve Domain 2 final hash + destination release |
+| `analyst1` | `security_analyst` | Review findings, create redacted derivatives, dispose `INCONCLUSIVE` scans, suspend/recall |
+| `admin1` | `platform_admin` | Reset demo state & toggle failure simulators (**cannot** approve business requests) |
+| `auditor1` | `auditor` | Read-only access to requests, scan verdicts, evidence bundles, and shared audit ledger |

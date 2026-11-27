@@ -1,4 +1,4 @@
-policy_version: "dlp-poc-v1.0"
+policy_version: "dlp-poc-v1.1"
 
 archive_limits:
   max_depth: 3
@@ -15,6 +15,18 @@ rules:
     severity: high
     disposition: redact
     replacement: "[REDACTED:SECRET_API_KEY]"
+  - id: SECRET_AWS_KEY
+    description: "AWS-format access key identifier"
+    pattern: "AKIA[0-9A-Z]{16}"
+    severity: critical
+    disposition: redact
+    replacement: "[REDACTED:AWS_ACCESS_KEY]"
+  - id: SECRET_BEARER_TOKEN
+    description: "Bearer JWT or session token"
+    pattern: "Bearer\\s+[A-Za-z0-9_-]{12,}(?:\\.[A-Za-z0-9_-]{8,})*"
+    severity: critical
+    disposition: redact
+    replacement: "Bearer [REDACTED:TOKEN]"
   - id: SECRET_PASSWORD
     description: "Connection string password"
     pattern: "Password=FAKE-[A-Za-z0-9_-]+"
@@ -34,8 +46,8 @@ rules:
     disposition: redact
     replacement: "[REDACTED:CUSTOMER_ID]"
   - id: SYNTHETIC_EMAIL
-    description: "Synthetic user email address (.invalid TLD)"
-    pattern: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.invalid"
+    description: "Email address (.invalid or @example.com)"
+    pattern: "[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9.-]+\\.invalid|example\\.com)"
     severity: medium
     disposition: redact
     replacement: "[REDACTED:EMAIL]"

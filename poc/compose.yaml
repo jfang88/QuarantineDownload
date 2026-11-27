@@ -34,6 +34,8 @@ services:
     build: .
     profiles: ["core", "enterprise-idp"]
     command: ["uvicorn", "app.mock_endpoints:mock_app", "--host", "0.0.0.0", "--port", "8081"]
+    volumes:
+      - mockfixtures:/srv/poc/data/fixtures
     networks:
       fetch:
         aliases:
@@ -58,6 +60,7 @@ services:
       ALLOW_EXTERNAL_FETCH: "false"
     volumes:
       - pocdata:/srv/poc/data
+      - mockfixtures:/srv/poc/data/fixtures
     depends_on:
       postgres:
         condition: service_healthy
@@ -98,3 +101,4 @@ volumes:
   pgdata:
   garagedata:
   pocdata:
+  mockfixtures:

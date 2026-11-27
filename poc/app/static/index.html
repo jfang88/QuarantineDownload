@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>QuarantineDownload — Controlled Cross-Boundary File Movement POC</title>
-  <meta name="description" content="Open-source reference control plane for Controlled Software/Artifact Ingress and Operational-Data Release with OIDC SoD, ClamAV, YARA, DLP redaction, and immutable evidence." />
+  <meta name="description" content="Open-source reference control plane for Controlled Software/Artifact Ingress and Operational-Data Release with OIDC SoD, ClamAV, YARA, DLP redaction, browser file upload, and immutable evidence." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -56,15 +56,41 @@
               <h2>Submit Artifact Intake Request</h2>
             </div>
             <div class="panel-body">
-              <div class="field-group">
-                <label for="d1-template-select">Load Deterministic Demo Scenario</label>
-                <select id="d1-template-select"></select>
+              <div class="mode-switch" role="group" aria-label="Domain 1 Input Mode">
+                <button id="d1-mode-template" class="mode-btn active" type="button">Demo Scenario / URL</button>
+                <button id="d1-mode-upload" class="mode-btn" type="button">Upload Local File</button>
               </div>
+
               <form id="d1-submit-form">
-                <div class="field-group">
-                  <label for="d1-source-url">Source URL (Allowlisted / Hostile Input Tested)</label>
-                  <input id="d1-source-url" class="mono-input" type="text" required />
+                <!-- URL / Template Mode Fields -->
+                <div id="d1-url-fields">
+                  <div class="field-group">
+                    <label for="d1-template-select">Load Deterministic Demo Scenario</label>
+                    <select id="d1-template-select"></select>
+                  </div>
+                  <div class="field-group">
+                    <label for="d1-source-url">Source URL (Allowlisted / Hostile Input Tested)</label>
+                    <input id="d1-source-url" class="mono-input" type="text" />
+                  </div>
                 </div>
+
+                <!-- Browser File Upload Mode Fields -->
+                <div id="d1-upload-fields" class="hidden">
+                  <div class="field-group">
+                    <label>Local File to Inspect in Quarantine</label>
+                    <label id="d1-dropzone" class="upload-dropzone" for="d1-file-input">
+                      <input id="d1-file-input" type="file" />
+                      <div class="dropzone-title">Drop a file here or click to browse</div>
+                      <div class="dropzone-hint">Try any .tar.gz, .zip, .txt, .safetensors, .pkl, or EICAR test file (max 50 MB)</div>
+                      <span id="d1-file-chip" class="selected-file-chip hidden"></span>
+                    </label>
+                  </div>
+                  <div class="checkbox-row">
+                    <input id="d1-auto-sha" type="checkbox" checked />
+                    <label for="d1-auto-sha" style="margin:0;">Auto-fill expected SHA-256 from uploaded file (uncheck to test Checksum Mismatch)</label>
+                  </div>
+                </div>
+
                 <div class="field-group">
                   <label for="d1-declared-type">Artifact Path</label>
                   <select id="d1-declared-type">
@@ -114,7 +140,7 @@
             <span id="d1-detail-state-badge"></span>
           </div>
           <div id="d1-detail-body" class="panel-body">
-            <div class="empty-state">Select or submit an intake request to inspect acquisition telemetry, ClamAV/YARA/SBOM verdicts, and promotion controls.</div>
+            <div class="empty-state">Select, submit, or upload an artifact intake request to inspect acquisition telemetry, ClamAV/YARA/SBOM verdicts, and promotion controls.</div>
           </div>
         </div>
       </div>
@@ -131,22 +157,42 @@
               <h2>Request Operational-Data Release</h2>
             </div>
             <div class="panel-body">
-              <div class="field-group">
-                <label for="d2-template-select">Load Deterministic Release Scenario</label>
-                <select id="d2-template-select"></select>
+              <div class="mode-switch" role="group" aria-label="Domain 2 Input Mode">
+                <button id="d2-mode-template" class="mode-btn active" type="button">Scoped Prod Fixture</button>
+                <button id="d2-mode-upload" class="mode-btn" type="button">Upload Local Log / File</button>
               </div>
+
               <form id="d2-submit-form">
-                <div class="field-group">
-                  <label for="d2-source-scope">Scoped Mock-Production File</label>
-                  <select id="d2-source-scope">
-                    <option value="app-clean.log">app-clean.log (Clean operational log)</option>
-                    <option value="app-sensitive.log">app-sensitive.log (API key, DB password, PII)</option>
-                    <option value="support-config.txt">support-config.txt (Client secret config)</option>
-                    <option value="incident-evidence.log">incident-evidence.log (Forensic incident log)</option>
-                    <option value="disable-firewall.ps1">disable-firewall.ps1 (Change-capable script test)</option>
-                    <option value="encrypted-bundle.zip">encrypted-bundle.zip (Uninspectable archive)</option>
-                  </select>
+                <div id="d2-fixture-fields">
+                  <div class="field-group">
+                    <label for="d2-template-select">Load Deterministic Release Scenario</label>
+                    <select id="d2-template-select"></select>
+                  </div>
+                  <div class="field-group">
+                    <label for="d2-source-scope">Scoped Mock-Production File</label>
+                    <select id="d2-source-scope">
+                      <option value="app-clean.log">app-clean.log (Clean operational log)</option>
+                      <option value="app-sensitive.log">app-sensitive.log (API key, DB password, PII)</option>
+                      <option value="support-config.txt">support-config.txt (Client secret config)</option>
+                      <option value="incident-evidence.log">incident-evidence.log (Forensic incident log)</option>
+                      <option value="disable-firewall.ps1">disable-firewall.ps1 (Change-capable script test)</option>
+                      <option value="encrypted-bundle.zip">encrypted-bundle.zip (Uninspectable archive)</option>
+                    </select>
+                  </div>
                 </div>
+
+                <div id="d2-upload-fields" class="hidden">
+                  <div class="field-group">
+                    <label>Upload Operational Log, Config, or Archive</label>
+                    <label id="d2-dropzone" class="upload-dropzone" for="d2-file-input">
+                      <input id="d2-file-input" type="file" />
+                      <div class="dropzone-title">Drop a .log / .txt / .zip file here or click to browse</div>
+                      <div class="dropzone-hint">Include test secrets like user@example.com, AKIA1234567890ABCDEF, or FAKE-DEMO-API-KEY-99 to watch DLP mask &amp; redact them!</div>
+                      <span id="d2-file-chip" class="selected-file-chip hidden"></span>
+                    </label>
+                  </div>
+                </div>
+
                 <div class="field-group">
                   <label for="d2-dest-profile">Fixed Destination Profile (No Arbitrary URLs)</label>
                   <select id="d2-dest-profile"></select>
@@ -185,7 +231,7 @@
             <span id="d2-detail-state-badge"></span>
           </div>
           <div id="d2-detail-body" class="panel-body">
-            <div class="empty-state">Select or submit an operational-data release request to inspect collection scope, masked secrets/DLP findings, redaction lineage, and non-executable transfer receipts.</div>
+            <div class="empty-state">Select, submit, or upload an operational-data release request to inspect collection scope, masked secrets/DLP findings, sanitized text preview, and non-executable transfer receipts.</div>
           </div>
         </div>
       </div>

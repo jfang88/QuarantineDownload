@@ -447,3 +447,80 @@ def test_domain2_hash_tampering_inert_script_encrypted_archive_vendor_return_and
     final_purge = client.post(f"/release/requests/{r_hold['id']}/purge", headers=auth("admin1")).json()
     assert final_purge["status"] == "PURGED"
     assert final_purge["request"]["state"] == "PURGED"
+
+
+def test_browser_file_upload_domain1_and_domain2(env):
+    """Verifies direct multipart browser file upload across both control planes + safe sanitized text preview."""
+    client, auth, _, _, _ = env
+
+    # 1. Domain 1 Browser File Upload (EICAR signature test payload uploaded directly from browser)
+    eicar_payload = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+    up_d1 = client.post(
+        "/requests/upload",
+        files={"file": ("my-uploaded-sample.com", eicar_payload, "application/octet-stream")},
+        data={
+            "declared_type": "proprietary_binary",
+            "auto_match_sha256": "true",
+            "risk_tier": "tier-1",
+            "justification": "Testing browser upload of suspect binary",
+        },
+        headers=auth("requester1"),
+    )
+    assert up_d1.status_code == 201, up_d1.text
+    d1_id = up_d1.json()["id"]
+    assert up_d1.json()["uploaded_filename"] == "my-uploaded-sample.com"
+
+    d1_res = client.post(
+        f"/requests/{d1_id}/approve-fetch",
+        json={"reason": "Run quarantine checks on browser-uploaded binary"},
+        headers=auth("approver1"),
+    ).json()
+    assert d1_res["state"] == "ANALYSIS_FAILED"
+    assert any(s["scanner"] == "clamav" and s["verdict"] == "FAIL" for s in d1_res["scans"])
+
+    # 2. Domain 2 Browser File Upload (Custom log with AWS key, Bearer token, and @example.com email)
+    custom_log = (
+        "2026-11-27T10:00:00Z INFO operator=alice@example.com\n"
+        "2026-11-27T10:00:01Z DEBUG aws_key=AKIA1234567890ABCDEF\n"
+        "2026-11-27T10:00:02Z DEBUG auth=Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0\n"
+    ).encode("utf-8")
+    up_d2 = client.post(
+        "/release/requests/upload",
+        files={"file": ("custom-debug.log", custom_log, "text/plain")},
+        data={
+            "destination_profile_id": "vendor-a-support",
+            "external_case_reference": "CASE-BROWSER-77",
+            "business_purpose": "Test browser-uploaded log DLP & redaction preview",
+            "preservation_hold": "false",
+        },
+        headers=auth("requester1"),
+    )
+    assert up_d2.status_code == 201, up_d2.text
+    rel_id = up_d2.json()["id"]
+
+    collected = client.post(
+        f"/release/requests/{rel_id}/approve-collect",
+        json={"reason": "Collect uploaded log"},
+        headers=auth("sourceowner1"),
+    ).json()
+    assert collected["state"] == "REDACTION_REQUIRED"
+    assert len(collected["findings"]) == 3
+    orig_id = collected["objects"][0]["id"]
+
+    # Unredacted original MUST NOT be previewable
+    assert client.get(f"/release/objects/{orig_id}/preview", headers=auth("analyst1")).status_code == 403
+
+    # Redact -> new candidate is READY_FOR_RELEASE and previewable with all secrets stripped!
+    redacted = client.post(f"/release/requests/{rel_id}/redact", headers=auth("analyst1")).json()
+    assert redacted["state"] == "READY_FOR_RELEASE"
+    red_id = redacted["current_candidate_id"]
+
+    prev = client.get(f"/release/objects/{red_id}/preview", headers=auth("requester1"))
+    assert prev.status_code == 200
+    preview_text = prev.json()["preview_text"]
+    assert "AKIA1234567890ABCDEF" not in preview_text
+    assert "alice@example.com" not in preview_text
+    assert "[REDACTED:AWS_ACCESS_KEY]" in preview_text
+    assert "[REDACTED:EMAIL]" in preview_text
+    assert "[REDACTED:TOKEN]" in preview_text
+

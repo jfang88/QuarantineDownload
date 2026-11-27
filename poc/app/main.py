@@ -1,19 +1,22 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import subprocess
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
 from .config import Settings
-from .db import AuditEvent, Database
+from .db import AuditEvent, Database, RelObject, RelRequest
 from .fetcher import ControlledFetcher
 from .fixtures import ensure_fixtures
 from .ingress_service import ArtifactIngressService
@@ -374,6 +377,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     def list_ingress_requests(_actor: Principal = Depends(get_principal)) -> list[dict[str, Any]]:
         return ingress_svc.list_requests()
 
+    def _sanitize_upload_filename(raw_name: str | None) -> str:
+        base = Path(raw_name or "uploaded-file.bin").name
+        cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base).lstrip(".")
+        return (cleaned or "uploaded-file.bin")[:120]
+
+    async def _read_bounded_upload(upload: UploadFile) -> bytes:
+        max_bytes = int(settings.fetch_allowlist().get("max_download_bytes", 52_428_800))
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await upload.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(status_code=413, detail=f"Uploaded file exceeds limit ({max_bytes} bytes)")
+            chunks.append(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        return b"".join(chunks)
+
     @app.post("/requests", status_code=201)
     def submit_ingress_request(
         body: CreateIngressRequest,
@@ -390,6 +414,76 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             vendor_name=body.vendor_name,
             model_card=body.model_card,
         )
+
+    @app.post("/requests/upload", status_code=201)
+    async def upload_and_submit_ingress_request(
+        file: UploadFile = File(...),
+        declared_type: str = Form("open_source"),
+        expected_sha256: str | None = Form(None),
+        auto_match_sha256: bool = Form(True),
+        justification: str = Form("Browser-uploaded artifact for quarantine inspection"),
+        target_use: str = Form("Interactive browser upload demonstration"),
+        risk_tier: str = Form("tier-3"),
+        vendor_name: str | None = Form(None),
+        actor: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        raw_bytes = await _read_bounded_upload(file)
+        safe_name = _sanitize_upload_filename(file.filename)
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        upload_id = uuid.uuid4().hex[:10]
+
+        stage_dir = settings.data_dir / "fixtures" / "mock-source" / "browser-uploads" / upload_id
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        (stage_dir / safe_name).write_bytes(raw_bytes)
+        staged_url = f"{base_mock_url}/mock-source/browser-uploads/{upload_id}/{safe_name}"
+
+        effective_expected = (
+            expected_sha256.strip().lower()
+            if (expected_sha256 and expected_sha256.strip())
+            else (actual_sha if auto_match_sha256 else None)
+        )
+
+        # Auto-attach a valid model card if user uploads a .safetensors model
+        model_card = None
+        if declared_type == "model" and safe_name.lower().endswith(".safetensors"):
+            model_card = {
+                "model_name": safe_name,
+                "source_namespace": "browser-upload/local",
+                "requested_reference": "2222222222222222222222222222222222222222",
+                "resolved_revision": "2222222222222222222222222222222222222222",
+                "format": "safetensors",
+                "license": "demo-uploaded",
+            }
+
+        created = ingress_svc.submit_request(
+            actor,
+            source_url=staged_url,
+            declared_type=declared_type,
+            expected_sha256=effective_expected,
+            justification=justification,
+            target_use=target_use,
+            risk_tier=risk_tier,
+            vendor_name=vendor_name,
+            model_card=model_card,
+        )
+        with db.session() as s:
+            db.record_audit(
+                s,
+                domain="artifact_ingress",
+                correlation_id=created["correlation_id"],
+                entity_id=created["id"],
+                action="STAGE_BROWSER_UPLOAD",
+                outcome="ALLOWED",
+                previous_state="REQUESTED",
+                new_state="REQUESTED",
+                actor_sub=actor.sub,
+                actor_username=actor.username,
+                actor_roles=actor.roles,
+                reason=f"Staged browser-uploaded file '{safe_name}' ({len(raw_bytes)} bytes, sha256={actual_sha[:16]}...) for controlled intake",
+                details={"filename": safe_name, "size_bytes": len(raw_bytes), "uploaded_sha256": actual_sha},
+            )
+            s.commit()
+        return {**created, "uploaded_filename": safe_name, "uploaded_size_bytes": len(raw_bytes), "uploaded_sha256": actual_sha}
 
     @app.get("/requests/{request_id}")
     def get_ingress_request(request_id: str, _actor: Principal = Depends(get_principal)) -> dict[str, Any]:
@@ -545,6 +639,95 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             preservation_hold=body.preservation_hold,
             hold_reason_reference=body.hold_reason_reference,
         )
+
+    @app.post("/release/requests/upload", status_code=201)
+    async def upload_and_create_release_request(
+        file: UploadFile = File(...),
+        destination_profile_id: str = Form("vendor-a-support"),
+        external_case_reference: str = Form("CASE-UPLOAD-001"),
+        business_purpose: str = Form("Inspect, redact, and release browser-uploaded operational file"),
+        preservation_hold: bool = Form(False),
+        actor: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        raw_bytes = await _read_bounded_upload(file)
+        safe_name = _sanitize_upload_filename(file.filename)
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        upload_id = uuid.uuid4().hex[:8]
+        scoped_rel = f"browser-uploads/{upload_id}-{safe_name}"
+
+        prod_upload_dir = settings.data_dir / "fixtures" / "mock-production" / "browser-uploads"
+        prod_upload_dir.mkdir(parents=True, exist_ok=True)
+        (prod_upload_dir / f"{upload_id}-{safe_name}").write_bytes(raw_bytes)
+
+        created = release_svc.submit_release_request(
+            actor,
+            business_purpose=business_purpose,
+            source_scope=scoped_rel,
+            destination_profile_id=destination_profile_id,
+            external_case_reference=external_case_reference,
+            source_system="browser-upload-source",
+            preservation_hold=preservation_hold,
+            hold_reason_reference=f"HOLD-{external_case_reference}" if preservation_hold else None,
+        )
+        with db.session() as s:
+            db.record_audit(
+                s,
+                domain="data_release",
+                correlation_id=created["correlation_id"],
+                entity_id=created["id"],
+                action="STAGE_BROWSER_RELEASE_UPLOAD",
+                outcome="ALLOWED",
+                previous_state="REQUESTED",
+                new_state="REQUESTED",
+                actor_sub=actor.sub,
+                actor_username=actor.username,
+                actor_roles=actor.roles,
+                reason=f"Staged browser-uploaded file '{safe_name}' ({len(raw_bytes)} bytes, sha256={actual_sha[:16]}...) in mock-production scope",
+                details={"filename": safe_name, "source_scope": scoped_rel, "uploaded_sha256": actual_sha},
+            )
+            s.commit()
+        return {**created, "uploaded_filename": safe_name, "uploaded_size_bytes": len(raw_bytes), "uploaded_sha256": actual_sha}
+
+    @app.get("/release/objects/{object_id}/preview")
+    def preview_sanitized_release_object(
+        object_id: str,
+        actor: Principal = Depends(get_principal),
+    ) -> dict[str, Any]:
+        """Return a safe text preview ONLY for clean/redacted release candidates (never raw unredacted secrets!)."""
+        if not actor.has_any_role("auditor", "security_analyst", "approver", "requestor", "source_owner", "platform_admin"):
+            raise HTTPException(status_code=403, detail="Unauthorized")
+        with db.session() as s:
+            obj = s.query(RelObject).filter(RelObject.id == object_id).first()
+            if not obj:
+                raise HTTPException(status_code=404, detail="Release object not found")
+            req = s.query(RelRequest).filter(RelRequest.id == obj.request_id).first()
+            if obj.purged:
+                return {"object_id": obj.id, "purged": True, "preview_text": "[Staging bytes have been purged; audit metadata retained.]"}
+
+            is_safe_to_preview = (
+                obj.candidate_type == "redacted"
+                or (
+                    req is not None
+                    and req.current_candidate_id == obj.id
+                    and req.state in {"READY_FOR_RELEASE", "APPROVED_FOR_RELEASE", "RECEIPT_CONFIRMED"}
+                )
+            )
+            if not is_safe_to_preview:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Preview blocked: unredacted originals with DLP/secret findings cannot be viewed directly; create a redacted derivative first.",
+                )
+
+            raw = store.get_bytes(obj.bucket, obj.object_store_key)
+            text = raw[:8192].decode("utf-8", errors="replace")
+            return {
+                "object_id": obj.id,
+                "candidate_type": obj.candidate_type,
+                "sha256": obj.sha256,
+                "size_bytes": obj.size_bytes,
+                "purged": False,
+                "preview_text": text,
+            }
 
     @app.get("/release/requests/{request_id}")
     def get_release_request(request_id: str, _actor: Principal = Depends(get_principal)) -> dict[str, Any]:

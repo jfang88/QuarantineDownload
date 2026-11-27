@@ -5,8 +5,12 @@
     identities: [],
     templates: { domain1: [], domain2: [] },
     profiles: [],
+    d1Mode: "template", // "template" | "upload"
+    d1File: null,
     d1List: [],
     d1SelectedId: null,
+    d2Mode: "template", // "template" | "upload"
+    d2File: null,
     d2List: [],
     d2SelectedId: null,
     simulation: {},
@@ -46,6 +50,12 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function formatBytes(n) {
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
   }
 
   async function api(path, options = {}) {
@@ -88,7 +98,59 @@
       `Mode: ${h.poc_mode} | DB: ${h.database_driver} | Store: ${h.storage_backend} | ${h.scanners.clamav.split("/")[0]} | ${h.scanners.yara}`;
   }
 
-  // --- Domain 1 Rendering ---
+  function wireDropzone(dropzoneId, inputId, chipId, onFileSelected) {
+    const dz = el(dropzoneId);
+    const input = el(inputId);
+    const chip = el(chipId);
+
+    const handleFile = (file) => {
+      if (!file) return;
+      chip.textContent = `${file.name} (${formatBytes(file.size)})`;
+      chip.classList.remove("hidden");
+      onFileSelected(file);
+    };
+
+    input.addEventListener("change", () => {
+      if (input.files && input.files[0]) handleFile(input.files[0]);
+    });
+
+    ["dragenter", "dragover"].forEach((evt) => {
+      dz.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dz.classList.add("dragover");
+      });
+    });
+
+    ["dragleave", "drop"].forEach((evt) => {
+      dz.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dz.classList.remove("dragover");
+      });
+    });
+
+    dz.addEventListener("drop", (e) => {
+      const files = e.dataTransfer?.files;
+      if (files && files[0]) handleFile(files[0]);
+    });
+  }
+
+  // --- Domain 1 Mode & Rendering ---
+  function setD1Mode(mode) {
+    state.d1Mode = mode;
+    el("d1-mode-template").classList.toggle("active", mode === "template");
+    el("d1-mode-upload").classList.toggle("active", mode === "upload");
+    el("d1-url-fields").classList.toggle("hidden", mode !== "template");
+    el("d1-upload-fields").classList.toggle("hidden", mode !== "upload");
+    if (mode === "upload") {
+      el("d1-expected-sha").value = "";
+      if (!el("d1-justification").value) {
+        el("d1-justification").value = "Inspect browser-uploaded file in quarantine";
+      }
+    } else {
+      applyD1Template(Number(el("d1-template-select").value || 0));
+    }
+  }
+
   function applyD1Template(idx) {
     const tpl = state.templates.domain1[idx];
     if (!tpl) return;
@@ -104,7 +166,7 @@
   function renderD1List() {
     const ul = el("d1-request-list");
     if (!state.d1List.length) {
-      ul.innerHTML = `<li class="empty-state" style="padding:20px;">No intake requests yet. Submit a template above.</li>`;
+      ul.innerHTML = `<li class="empty-state" style="padding:20px;">No intake requests yet. Submit a template or upload a file above.</li>`;
       return;
     }
     ul.innerHTML = state.d1List
@@ -145,7 +207,15 @@
     const art = d.artifact;
     const sha = d.artifact_sha256 || "";
 
+    let stepGuide = "";
+    if (d.state === "REQUESTED") {
+      stepGuide = `<div class="workflow-hint"><strong>Next step:</strong> Switch <em>Active OIDC Session</em> (top right) to <code>approver1</code> and click <strong>Approve Fetch</strong> to pull the file into quarantine and run ClamAV, YARA, Archive Safety, and SBOM/Model checks. (Or click Approve Fetch right now as <code>${escapeHtml(state.identity?.username)}</code> to test the self-approval SoD block!)</div>`;
+    } else if (d.state === "COOLING") {
+      stepGuide = `<div class="workflow-hint"><strong>Next step:</strong> All static checks passed! Click <strong>Complete Cooling Window</strong>, then <strong>Promote to Approved Bucket</strong> as <code>approver1</code> or <code>analyst1</code>.</div>`;
+    }
+
     el("d1-detail-body").innerHTML = `
+      ${stepGuide}
       <dl class="kv-grid">
         <div class="kv-cell"><dt>Request ID</dt><dd class="mono">${escapeHtml(d.id)}</dd></div>
         <div class="kv-cell"><dt>Requestor (OIDC)</dt><dd class="mono">${escapeHtml(d.requester_username)}</dd></div>
@@ -269,7 +339,22 @@
     });
   }
 
-  // --- Domain 2 Rendering ---
+  // --- Domain 2 Mode & Rendering ---
+  function setD2Mode(mode) {
+    state.d2Mode = mode;
+    el("d2-mode-template").classList.toggle("active", mode === "template");
+    el("d2-mode-upload").classList.toggle("active", mode === "upload");
+    el("d2-fixture-fields").classList.toggle("hidden", mode !== "template");
+    el("d2-upload-fields").classList.toggle("hidden", mode !== "upload");
+    if (mode === "upload") {
+      if (!el("d2-purpose").value) {
+        el("d2-purpose").value = "Inspect, redact, and transfer browser-uploaded support file";
+      }
+    } else {
+      applyD2Template(Number(el("d2-template-select").value || 0));
+    }
+  }
+
   function applyD2Template(idx) {
     const tpl = state.templates.domain2[idx];
     if (!tpl) return;
@@ -283,7 +368,7 @@
   function renderD2List() {
     const ul = el("d2-request-list");
     if (!state.d2List.length) {
-      ul.innerHTML = `<li class="empty-state" style="padding:20px;">No data-release requests yet. Submit a scenario above.</li>`;
+      ul.innerHTML = `<li class="empty-state" style="padding:20px;">No data-release requests yet. Submit a scenario or upload a file above.</li>`;
       return;
     }
     ul.innerHTML = state.d2List
@@ -294,7 +379,7 @@
           <span class="req-id">${escapeHtml(r.id)}</span>
           <span class="${badgeClass(r.state)}">${escapeHtml(r.state)}</span>
         </div>
-        <div class="req-meta">${escapeHtml(r.source_scope)} → ${escapeHtml(r.destination_profile_id)} (${escapeHtml(r.external_case_reference)})</div>
+        <div class="req-meta">${escapeHtml(r.source_scope.split("/").pop())} → ${escapeHtml(r.destination_profile_id)} (${escapeHtml(r.external_case_reference)})</div>
       </li>`
       )
       .join("");
@@ -311,6 +396,22 @@
 
     const currentObj = (d.objects || []).find((o) => o.id === d.current_candidate_id);
     const origObj = (d.objects || []).find((o) => o.candidate_type === "original");
+
+    // Fetch sanitized/clean preview when permitted (redacted or READY_FOR_RELEASE+)
+    let sanitizedPreviewHtml = "";
+    if (
+      currentObj &&
+      (currentObj.candidate_type === "redacted" ||
+        ["READY_FOR_RELEASE", "APPROVED_FOR_RELEASE", "RECEIPT_CONFIRMED", "PURGED"].includes(d.state))
+    ) {
+      try {
+        const prev = await api(`/release/objects/${currentObj.id}/preview`);
+        sanitizedPreviewHtml = `
+          <div class="section-divider">Sanitized / Releasable File Content Preview (${escapeHtml(currentObj.id)})</div>
+          <pre class="code-drawer">${escapeHtml(prev.preview_text)}</pre>
+        `;
+      } catch (_) {}
+    }
 
     const findingsRows = (d.findings || [])
       .map(
@@ -338,7 +439,15 @@
       )
       .join("");
 
+    let d2Guide = "";
+    if (d.state === "REQUESTED") {
+      d2Guide = `<div class="workflow-hint"><strong>Next step:</strong> Switch <em>Active OIDC Session</em> to <code>sourceowner1</code> or <code>approver1</code> and click <strong>1. Approve Collection</strong> to collect &amp; scan the file.</div>`;
+    } else if (d.state === "REDACTION_REQUIRED") {
+      d2Guide = `<div class="workflow-hint"><strong>Next step:</strong> Sensitive data detected (masked below; raw secrets withheld). Click <strong>2. Create Redacted Derivative</strong> to strip secrets into a new SHA-256 candidate and view the sanitized output!</div>`;
+    }
+
     el("d2-detail-body").innerHTML = `
+      ${d2Guide}
       <dl class="kv-grid">
         <div class="kv-cell"><dt>Release ID</dt><dd class="mono">${escapeHtml(d.id)}</dd></div>
         <div class="kv-cell"><dt>Requester</dt><dd class="mono">${escapeHtml(d.requester_username)}</dd></div>
@@ -380,7 +489,7 @@
       ${
         objsRows
           ? `<table class="data-table"><thead><tr><th>Object ID</th><th>Lineage</th><th>SHA-256</th><th>Legal Hold</th><th>Storage</th></tr></thead><tbody>${objsRows}</tbody></table>`
-          : `<p style="color:var(--ink-muted); font-size:12.5px;">Not yet collected from mock-production.</p>`
+          : `<p style="color:var(--ink-muted); font-size:12.5px;">Not yet collected from source.</p>`
       }
 
       <div class="section-divider">Masked DLP &amp; Secrets Inspection Findings (Raw Secrets Never Logged)</div>
@@ -389,6 +498,8 @@
           ? `<table class="data-table"><thead><tr><th>Object</th><th>Finding Type</th><th>Disposition</th><th>Masked Preview</th><th>Fingerprint</th></tr></thead><tbody>${findingsRows}</tbody></table>`
           : `<p style="color:var(--ink-muted); font-size:12.5px;">0 sensitive findings on inspected candidate(s).</p>`
       }
+
+      ${sanitizedPreviewHtml}
 
       <div class="section-divider">Transfer Receipts (Proving Transfer != Execution) &amp; Vendor Return Routing</div>
       <pre class="code-drawer">${escapeHtml(JSON.stringify({ transfers: d.transfers, vendor_returns: d.vendor_returns }, null, 2))}</pre>
@@ -572,29 +683,79 @@
   });
 
   el("oidc-persona-select").addEventListener("change", (ev) => switchPersona(ev.target.value));
+  el("d1-mode-template").addEventListener("click", () => setD1Mode("template"));
+  el("d1-mode-upload").addEventListener("click", () => setD1Mode("upload"));
+  el("d2-mode-template").addEventListener("click", () => setD2Mode("template"));
+  el("d2-mode-upload").addEventListener("click", () => setD2Mode("upload"));
+
+  wireDropzone("d1-dropzone", "d1-file-input", "d1-file-chip", (file) => {
+    state.d1File = file;
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith(".safetensors") || lower.endsWith(".pkl") || lower.endsWith(".pt")) {
+      el("d1-declared-type").value = "model";
+    } else if (lower.endsWith(".exe") || lower.endsWith(".bin") || lower.endsWith(".com")) {
+      el("d1-declared-type").value = "proprietary_binary";
+    }
+  });
+
+  wireDropzone("d2-dropzone", "d2-file-input", "d2-file-chip", (file) => {
+    state.d2File = file;
+    if (file.name.toLowerCase().endsWith(".ps1") || file.name.toLowerCase().endsWith(".sh")) {
+      el("d2-dest-profile").value = "test-lab";
+    }
+  });
+
   el("d1-template-select").addEventListener("change", (ev) => applyD1Template(Number(ev.target.value)));
   el("d2-template-select").addEventListener("change", (ev) => applyD2Template(Number(ev.target.value)));
 
   el("d1-submit-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     try {
-      const form = ev.currentTarget;
-      const modelCard = form.dataset.modelCard ? JSON.parse(form.dataset.modelCard) : null;
-      const created = await api("/requests", {
-        method: "POST",
-        body: {
-          source_url: el("d1-source-url").value.trim(),
-          declared_type: el("d1-declared-type").value,
-          expected_sha256: el("d1-expected-sha").value.trim() || null,
-          risk_tier: el("d1-risk-tier").value,
-          justification: el("d1-justification").value.trim(),
-          target_use: "POC Workbench Demonstration",
-          vendor_name: form.dataset.vendorName || null,
-          model_card: modelCard,
-        },
-      });
+      let created;
+      if (state.d1Mode === "upload") {
+        if (!state.d1File) {
+          showToast("Please choose or drop a local file first.", "error");
+          return;
+        }
+        const fd = new FormData();
+        fd.append("file", state.d1File);
+        fd.append("declared_type", el("d1-declared-type").value);
+        fd.append("expected_sha256", el("d1-expected-sha").value.trim());
+        fd.append("auto_match_sha256", String(el("d1-auto-sha").checked));
+        fd.append("risk_tier", el("d1-risk-tier").value);
+        fd.append("justification", el("d1-justification").value.trim());
+        created = await api("/requests/upload", { method: "POST", body: fd });
+        showToast(
+          `Uploaded '${created.uploaded_filename}' (${formatBytes(created.uploaded_size_bytes)}, sha256=${created.uploaded_sha256.slice(0, 14)}...) -> ${created.id}. Switch to approver1 to run quarantine checks!`,
+          "success"
+        );
+      } else {
+        const srcUrl = el("d1-source-url").value.trim();
+        if (!srcUrl) {
+          showToast("Source URL is required in URL mode.", "error");
+          return;
+        }
+        const form = ev.currentTarget;
+        const modelCard = form.dataset.modelCard ? JSON.parse(form.dataset.modelCard) : null;
+        created = await api("/requests", {
+          method: "POST",
+          body: {
+            source_url: srcUrl,
+            declared_type: el("d1-declared-type").value,
+            expected_sha256: el("d1-expected-sha").value.trim() || null,
+            risk_tier: el("d1-risk-tier").value,
+            justification: el("d1-justification").value.trim(),
+            target_use: "POC Workbench Demonstration",
+            vendor_name: form.dataset.vendorName || null,
+            model_card: modelCard,
+          },
+        });
+        showToast(
+          `Submitted ${created.id} as ${state.identity.username}. Switch to approver1 to approve fetch (or click Approve now to test self-approval block!).`,
+          "success"
+        );
+      }
       state.d1SelectedId = created.id;
-      showToast(`Submitted ${created.id} as ${state.identity.username}. Switch to approver1 to approve fetch (or click Approve now to test self-approval block!).`, "success");
       await refreshAll();
     } catch (e) {
       showToast(`Submit rejected: ${e.message}`, "error");
@@ -615,19 +776,38 @@
     ev.preventDefault();
     try {
       const hold = el("d2-hold-checkbox").checked;
-      const created = await api("/release/requests", {
-        method: "POST",
-        body: {
-          source_scope: el("d2-source-scope").value,
-          destination_profile_id: el("d2-dest-profile").value,
-          external_case_reference: el("d2-case-ref").value.trim(),
-          business_purpose: el("d2-purpose").value.trim(),
-          preservation_hold: hold,
-          hold_reason_reference: hold ? `HOLD-${el("d2-case-ref").value.trim()}` : null,
-        },
-      });
+      let created;
+      if (state.d2Mode === "upload") {
+        if (!state.d2File) {
+          showToast("Please choose or drop a local operational file first.", "error");
+          return;
+        }
+        const fd = new FormData();
+        fd.append("file", state.d2File);
+        fd.append("destination_profile_id", el("d2-dest-profile").value);
+        fd.append("external_case_reference", el("d2-case-ref").value.trim());
+        fd.append("business_purpose", el("d2-purpose").value.trim());
+        fd.append("preservation_hold", String(hold));
+        created = await api("/release/requests/upload", { method: "POST", body: fd });
+        showToast(
+          `Uploaded '${created.uploaded_filename}' (${formatBytes(created.uploaded_size_bytes)}) -> ${created.id}. Switch to sourceowner1 or approver1 to collect & run DLP checks!`,
+          "success"
+        );
+      } else {
+        created = await api("/release/requests", {
+          method: "POST",
+          body: {
+            source_scope: el("d2-source-scope").value,
+            destination_profile_id: el("d2-dest-profile").value,
+            external_case_reference: el("d2-case-ref").value.trim(),
+            business_purpose: el("d2-purpose").value.trim(),
+            preservation_hold: hold,
+            hold_reason_reference: hold ? `HOLD-${el("d2-case-ref").value.trim()}` : null,
+          },
+        });
+        showToast(`Created release request ${created.id}. Switch to sourceowner1 or approver1 to approve collection.`, "success");
+      }
       state.d2SelectedId = created.id;
-      showToast(`Created release request ${created.id}. Switch to sourceowner1 or approver1 to approve collection.`, "success");
       await refreshAll();
     } catch (e) {
       showToast(`Release request rejected: ${e.message}`, "error");
@@ -694,6 +874,7 @@
       .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.id)} — ${escapeHtml(p.name)}</option>`)
       .join("");
 
+    el("d2-template-select").addEventListener("change", (ev) => applyD2Template(Number(ev.target.value)));
     el("d2-template-select").innerHTML = state.templates.domain2
       .map((t, idx) => `<option value="${idx}">${escapeHtml(t.label)}</option>`)
       .join("");

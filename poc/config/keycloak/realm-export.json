@@ -15,10 +15,38 @@
     {
       "clientId": "package-intake-portal",
       "enabled": true,
-      "publicClient": false,
+      "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
-      "redirectUris": ["http://localhost:8080/*", "http://portal.poc.local/*"]
+      "redirectUris": ["http://localhost:8080/*", "http://portal.poc.local/*"],
+      "webOrigins": ["*"],
+      "protocolMappers": [
+        {
+          "name": "realm-roles-claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "portal-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "package-intake-portal",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     },
     {
       "clientId": "package-intake-worker",
@@ -28,11 +56,75 @@
     }
   ],
   "users": [
-    { "username": "requester1", "enabled": true, "realmRoles": ["requestor"] },
-    { "username": "sourceowner1", "enabled": true, "realmRoles": ["source_owner"] },
-    { "username": "approver1", "enabled": true, "realmRoles": ["approver"] },
-    { "username": "analyst1", "enabled": true, "realmRoles": ["security_analyst"] },
-    { "username": "admin1", "enabled": true, "realmRoles": ["platform_admin"] },
-    { "username": "auditor1", "enabled": true, "realmRoles": ["auditor"] }
+    {
+      "username": "requester1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Alex",
+      "lastName": "Rivera",
+      "email": "requester1@poc.example.invalid",
+      "realmRoles": ["requestor"],
+      "credentials": [{ "type": "password", "value": "demo-poc-only-change-me", "temporary": false }]
+    },
+    {
+      "username": "requester2",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Sam",
+      "lastName": "Patel",
+      "email": "requester2@poc.example.invalid",
+      "realmRoles": ["requestor"],
+      "credentials": [{ "type": "password", "value": "demo-poc-only-change-me", "temporary": false }]
+    },
+    {
+      "username": "sourceowner1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Morgan",
+      "lastName": "Chen",
+      "email": "sourceowner1@poc.example.invalid",
+      "realmRoles": ["source_owner"],
+      "credentials": [{ "type": "password", "value": "demo-poc-only-change-me", "temporary": false }]
+    },
+    {
+      "username": "approver1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Jordan",
+      "lastName": "Vance",
+      "email": "approver1@poc.example.invalid",
+      "realmRoles": ["approver"],
+      "credentials": [{ "type": "password", "value": "demo-poc-only-change-me", "temporary": false }]
+    },
+    {
+      "username": "analyst1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Casey",
+      "lastName": "Nguyen",
+      "email": "analyst1@poc.example.invalid",
+      "realmRoles": ["security_analyst"],
+      "credentials": [{ "type": "password", "value": "demo-poc-only-change-me", "temporary": false }]
+    },
+    {
+      "username": "admin1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Taylor",
+      "lastName": "Brooks",
+      "email": "admin1@poc.example.invalid",
+      "realmRoles": ["platform_admin"],
+      "credentials": [{ "type": "password", "value": "demo-poc-only-change-me", "temporary": false }]
+    },
+    {
+      "username": "auditor1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Riley",
+      "lastName": "Kim",
+      "email": "auditor1@poc.example.invalid",
+      "realmRoles": ["auditor"],
+      "credentials": [{ "type": "password", "value": "demo-poc-only-change-me", "temporary": false }]
+    }
   ]
 }
