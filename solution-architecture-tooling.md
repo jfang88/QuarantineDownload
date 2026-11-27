@@ -6,10 +6,10 @@
 | Field | Value |
 |---|---|
 | Document title | Solution Architecture: Tooling and Implementation Guide |
-| Version | 1.9 |
+| Version | 1.10 |
 | Status | Draft for review |
 | Owner | Security Architecture |
-| Last updated | 2026-08-02 |
+| Last updated | 2026-11-27 |
 
 ### Revision history
 
@@ -25,6 +25,7 @@
 | 1.7 | 2026-08-02 | Security Architecture | Replaced the inline "Open issues for internal review" section with a pointer to the new `adr/` directory per ADR-0002 |
 | 1.8 | 2026-08-02 | Security Architecture | Added a References section distinguishing claims independently verified against a live source this session (Dependency-Track 5.x requirements, WSUS/Update Catalog workflow, GitLab CE approvals, VirusTotal ToS, Syft/Grype, Sigstore/cosign, Trivy compromise, CycloneDX ML-BOM, safetensors) from carried and unverified claims (CAPE, Apple codesign, osslsigncode, fickling/picklescan, binwalk/FirmAE, Keycloak specifics, MSRC CVRF/CSAF, GGUF, Docker Desktop/WSL2) |
 | 1.9 | 2026-08-02 | Security Architecture | Replaced Stage 11b's flat nightly/weekly recheck schedule with the age-based tapering cadence from `package-intake-architecture.md` v1.10 (daily 0–30 days, weekly through 180 days, monthly after); added a `recheck_tier()` example and updated Phase 5 rollout item 26 to match |
+| 1.10 | 2026-11-27 | Security Architecture | Replaced archived MinIO Community Edition (archived April 2026, AGPLv3) with SeaweedFS (Apache 2.0, S3 Versioning + Object Lock) and Garage (lightweight S3 for POCs); added S3 object-storage row to the licensing matrix; added Zip-Slip/symlink pre-extraction checks to Stage 6; added byte-level SHA-256 storage-integrity check to Stage 11b; renamed stack summary section to reflect licence assumptions |
 
 > **9 architecture decisions are still open** and are not yet reflected as final in this document, including whether the tool choices below should be built as described, bought from commercial vendors, or partially replaced under a hybrid sourcing strategy — see [ADR-0012](adr/0012-build-vs-buy-vs-hybrid-sourcing-strategy.md) and [`enterprise-build-vs-buy-evaluation.md`](enterprise-build-vs-buy-evaluation.md). See [`adr/README.md`](adr/README.md) for the full register, or jump to [Open decisions](#open-decisions) at the bottom of this document.
 >
@@ -84,6 +85,7 @@ This document's "self-hosted free" framing is a starting point, not a guarantee 
 | **VirusTotal** (hash reputation lookups) | Public API: 500 lookups/day, and its terms restrict commercial/automated business-workflow use — see the VirusTotal-specific caveats above and [ADR-0004](adr/0004-virustotal-public-api-usage-and-licensing.md). | Premium API: higher/bulk rate limits, licensed for commercial automation. | Budget for Premium once inventory growth or the ToS question forces the issue — track both triggers, not just the rate limit. |
 | **CAPE Sandbox** | Free/GPL and self-hosted, but it detonates samples inside Windows guest VMs — those guest OS licences are a real, easy-to-miss cost that "free tooling" framing can obscure. Confirm Windows guest licensing (volume licensing, MSDN/Visual Studio subscription, or equivalent) is budgeted before treating CAPE as a zero-cost control. | N/A — CAPE itself has no paid tier; commercial sandboxes (ANY.RUN, Joe Sandbox) are the paid alternative, priced to include guest OS licensing. | Budget Windows guest OS licensing explicitly alongside CAPE infrastructure costs; do not list CAPE as "free" without that caveat. |
 | **OWASP Dependency-Track** | Fully free (Apache 2.0) at every tier; no feature gate relevant to this architecture. | Sonatype Lifecycle is the commercial alternative, not a paid tier of Dependency-Track — it replaces rather than upgrades it. | No licensing decision needed unless evaluating Sonatype Lifecycle as a full replacement for Syft + Grype + Dependency-Track. |
+| **S3-compatible object storage** (evidence, SBOM, and quarantine buckets) | **MinIO Community Edition was archived in April 2026** (after removing management features from its community console in May 2025 and halting community Docker image releases in October 2025) and is licensed under **AGPLv3**. Do not select upstream MinIO CE for new deployments. | Commercial MinIO AIStor or cloud-managed S3/GCS/Blob provides supported Object Lock and enterprise lifecycle support. | For self-hosted open-source object storage, use **SeaweedFS** (Apache 2.0; supports S3 API, versioning, and Object Lock) when WORM/immutability is required, or **Garage** (AGPLv3, ultra-lightweight Rust S3 store with no allow-all defaults) for POCs and small footprints. |
 
 ---
 
@@ -606,7 +608,7 @@ def check_archive_resource_limits(archive_path: str) -> dict:
     }
 ```
 
-`firejail` (self-hosted, GPL) or a disposable gVisor/Kata Containers sandbox both work; the requirement is no-egress networking, syscall auditing, and enforced resource ceilings, not a specific tool. A Docker container with `--network none`, `--memory`/`--cpus` limits, and a seccomp profile logging `execve`/`connect` syscalls is a lighter-weight equivalent if `firejail` is not already in the stack. Apply the archive-depth and compression-ratio checks before the load-test even starts, as a cheap static pre-filter against decompression bombs.
+`firejail` (self-hosted, GPL) or a disposable gVisor/Kata Containers sandbox both work; the requirement is no-egress networking, syscall auditing, and enforced resource ceilings, not a specific tool. A Docker container with `--network none`, `--memory`/`--cpus` limits, and a seccomp profile logging `execve`/`connect` syscalls is a lighter-weight equivalent if `firejail` is not already in the stack. Apply the archive-depth, compression-ratio, and member-path safety checks (rejecting `../` Zip-Slip path traversal, absolute member paths, symlink/hardlink escapes, and special device/FIFO nodes; running `binwalk` in unprivileged `--run-as`/container isolation) before any extraction or load-test starts.
 
 ### Handling packed, obfuscated, or nested-archive samples
 
@@ -823,13 +825,13 @@ def recheck_tier(days_since_promotion: int, is_tier1: bool) -> str:
 
 ### Required tooling
 
-**Nexus REST API:** The recheck job uses the Nexus component search API to extract all stored SHA-256 hashes in bulk without downloading the binaries:
+**Repository REST API and byte-level storage-integrity check:** The recheck job queries approved component metadata and recomputes the live SHA-256 of stored bytes against the canonical intake-time SHA-256 in the append-only evidence database (catching storage-layer corruption or tampering that metadata-only hash lookups would miss):
 
 ```bash
-# Retrieve all component hashes from Nexus approved repositories
-curl -u user:pass \
+# Retrieve approved component coordinates using a scoped, short-lived service token
+curl -H "Authorization: Bearer ${NEXUS_RECHECK_TOKEN}" \
   "https://nexus.internal/service/rest/v1/search?repository=intake-prod-approved" \
-  | jq -r '.items[] | {name: .name, version: .version, sha256: .assets[0].checksum.sha256}'
+  | jq -r '.items[] | {name: .name, version: .version, sha256: .assets[0].checksum.sha256, downloadUrl: .assets[0].downloadUrl}'
 ```
 
 **VirusTotal hash API** (Public API free tier: 500 lookups/day; Premium tier: higher rate limits for bulk queries and licensed for commercial/business-workflow automation). This recheck runs against the *entire* approved inventory every scheduled run, not a fixed sample — the daily budget this competes for grows every time the pipeline promotes a new artifact, so treat this as an ongoing capacity trend to monitor, not a one-time sizing decision:
@@ -1014,7 +1016,7 @@ These tables are queryable for audit purposes: "show me all artifacts that have 
 | **OpenSearch** | Log aggregation: Squid access logs, Nexus audit logs, pipeline events, sandbox reports, recheck job logs | Apache 2.0 | Docker Compose |
 | **Mattermost** | Self-hosted team messaging for alerts and recall notifications | MIT (free tier) | Docker |
 | **Cosign / Sigstore** | Artifact and SBOM signing, attestation | Apache 2.0 | CLI, Docker |
-| **MinIO** | S3-compatible object storage for SBOM archive, test evidence, sandbox reports, YARA ruleset archive | AGPL 3.0 | Docker / Kubernetes |
+| **SeaweedFS** or **Garage** *(replaces archived MinIO CE)* | S3-compatible object storage for SBOM archive, test evidence, sandbox reports, YARA ruleset archive (SeaweedFS adds S3 Versioning + Object Lock under Apache 2.0; Garage provides a lightweight Rust S3 binary for POCs) | Apache 2.0 / AGPL 3.0 | Docker / Kubernetes |
 | **PostgreSQL** | Backing database for Dependency-Track, GitLab, Jenkins, Keycloak, NSRL dataset, recheck log | PostgreSQL Licence | Docker / system package |
 | **Ralph** | Open-source CMDB for proprietary software inventory including publisher cert thumbprint register | Apache 2.0 | Docker |
 | **osslsigncode** | Cross-platform Authenticode signature verification (Linux pipeline use) | GPL | Linux package (`apt install osslsigncode`) |
@@ -1132,10 +1134,10 @@ Suspected compromise of the pipeline tooling itself (Pipeline tooling supply cha
 
 ---
 
-## Complete recommended self-hosted free stack
+## Recommended stack and licence assumptions
 
 ```
-Stage 1    GitLab CE                    — request portal, approval workflow, MR promotion gates
+Stage 1    GitLab CE                    — request portal, issue workflow (see licensing matrix: requires external CI gate or Premium for enforced approvals)
 Stage 2    Squid 7.x + nftables         — egress proxy, dep-confusion enforcement, access logging
 Stage 3    Nexus Repository Pro         — quarantine repo (Pro licence); SHA-256 stored as searchable attribute
 Stage 4a   cosign + sha256sum + in-toto + osslsigncode  — open-source integrity, Authenticode, attestation
@@ -1144,24 +1146,24 @@ Stage 4c   huggingface_hub + safetensors + fickling/picklescan  — model revisi
 Stage 5a   Syft + Grype + Dependency-Track  — SBOM, SCA, continuous CVE monitoring
 Stage 5b   Custom pipeline script + Nexus tags + CMDB  — vendor advisory capture and inventory
 Stage 5c   cyclonedx-python-lib (ML-BOM) + custom pipeline script + evidence DB + CMDB/MLflow  — ML-BOM, model card, license, lineage capture
-Stage 6    ClamAV + YARA + MalwareBazaar + NSRL + VT hash (all types) + per-platform profile:
+Stage 6    ClamAV + YARA + MalwareBazaar + NSRL + VT hash (all types) + Zip-Slip/bomb archive guard + per-platform profile:
            CAPE Sandbox (Windows), disposable Linux VM/gVisor (Linux), binwalk/QEMU (firmware),
            firejail/gVisor load-test harness (models) — see analysis profiles table
 Stage 7    Jenkins / GitLab CI gate     — cooling-off delay enforcement
 Stage 8    Jenkins / GitLab CI + Docker isolated runners  — test pipeline
-Stage 9    GitLab CE MR approvals + cosign  — promotion review gate with sign-off
+Stage 9    GitLab Premium MR approvals (or CE external CI status gate) + cosign  — promotion review gate with sign-off
 Stage 10   Nexus Pro + Dependency-Track (open source) + CMDB + WSUS/Intune/Ansible (proprietary and model, incl. push remediation)
 Stage 11a  Dependency-Track + vendor bulletin RSS + NVD CPE watches + hub revision poll + Alertmanager
-Stage 11b  Scheduled recheck job: VT hash API + MalwareBazaar + YARA + NSRL + signature OCSP + CAPE on IoC + hub-revision drift
+Stage 11b  Scheduled recheck job: live byte SHA-256 verify + VT hash API + MalwareBazaar + YARA + NSRL + signature OCSP + CAPE on IoC + hub-revision drift
            Rate-limit budgeting and fp_suppressions table for coverage-at-scale and alert-fatigue control
            Recheck log: PostgreSQL tables for audit history of all verdicts and suppression dispositions
 Trust root Pinned tool versions + cosign-verified updates + staged ruleset diffs + canary self-audit job
 
 Supporting:
            Keycloak (SSO, incl. non-human service accounts), OpenBao (secrets), OpenSearch (logs),
-           Mattermost (notifications), MinIO (artifact storage), PostgreSQL (databases + NSRL + recheck log),
-           Ralph or ServiceNow (CMDB with publisher trust register), osslsigncode (Authenticode on Linux),
-           pgBackRest/restic (backup for CMDB, recheck datastore, Nexus blob store)
+           Mattermost (notifications), SeaweedFS or Garage (S3 evidence/artifact archive — replaces archived MinIO CE),
+           PostgreSQL (databases + NSRL + recheck log), Ralph or ServiceNow (CMDB with publisher trust register),
+           osslsigncode (Authenticode on Linux), pgBackRest/restic (backup for CMDB, recheck datastore, Nexus blob store)
 ```
 
 ---
@@ -1338,7 +1340,7 @@ flowchart TB
 41. Tune YARA rules and Grype thresholds to reduce noise.
 42. Conduct the first emergency recall drill covering CVE-triggered (11a), binary recheck-triggered (11b), and model hub-drift scenarios, including a push-remediation dry run.
 43. Review and tighten Squid ACLs based on access log analysis.
-44. Implement MinIO for long-term SBOM, sandbox report, and recheck log archiving.
+44. Implement SeaweedFS (with Object Lock) or Garage S3 storage for long-term SBOM, sandbox report, and recheck log archiving (replacing archived MinIO CE).
 45. Review CMDB publisher trust register quarterly — update when publishers rotate certificates or keys.
 46. Review all CMDB entries quarterly to confirm owner, expiry, and deployment scope are current.
 47. Review false-positive suppression counts and canary-audit history monthly, per [ADR-0009](adr/0009-alert-tuning-ownership-and-cadence.md).

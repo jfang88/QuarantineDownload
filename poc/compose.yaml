@@ -1,0 +1,100 @@
+# Controlled Cross-Boundary File Movement — Open-Source POC Compose Stack
+# Profiles:
+#   - core (default low-RAM stack: ~600 MB total RAM! Uses Postgres + Garage S3 + Portal/Workers + Mock Endpoints)
+#   - enterprise-idp (adds Keycloak 26 with JVM cap for full OIDC federation testing)
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["core", "enterprise-idp"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-quarantine_poc}
+      POSTGRES_USER: ${POSTGRES_USER:-poc_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - control
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-poc_app} -d $${POSTGRES_DB:-quarantine_poc}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  garage:
+    image: dxflrs/garage:v1.0.1
+    profiles: ["core", "enterprise-idp"]
+    volumes:
+      - ./config/garage/garage.toml:/etc/garage.toml:ro
+      - garagedata:/var/lib/garage
+    networks:
+      - control
+
+  mock-endpoints:
+    build: .
+    profiles: ["core", "enterprise-idp"]
+    command: ["uvicorn", "app.mock_endpoints:mock_app", "--host", "0.0.0.0", "--port", "8081"]
+    networks:
+      fetch:
+        aliases:
+          - source.poc.local
+      transfer:
+        aliases:
+          - oa.poc.local
+          - vendor.poc.local
+
+  portal:
+    build: .
+    profiles: ["core", "enterprise-idp"]
+    ports:
+      - "${POC_PORT:-8080}:8080"
+    environment:
+      POC_MODE: compose
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-poc_app}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-quarantine_poc}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      S3_ENDPOINT_URL: http://garage:3900
+      MOCK_ENDPOINTS_URL: http://mock-endpoints:8081
+      DEMO_COOLING_SECONDS: ${DEMO_COOLING_SECONDS:-15}
+      ALLOW_EXTERNAL_FETCH: "false"
+    volumes:
+      - pocdata:/srv/poc/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-endpoints:
+        condition: service_started
+    networks:
+      - front
+      - control
+      - fetch
+      - transfer
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    profiles: ["enterprise-idp"]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change-me-in-env}
+      JAVA_OPTS_APPEND: "-Xms256m -Xmx512m"
+    volumes:
+      - ./config/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    ports:
+      - "8082:8080"
+    networks:
+      - front
+      - control
+
+networks:
+  front:
+  control:
+    internal: true
+  fetch:
+    internal: true
+  transfer:
+    internal: true
+
+volumes:
+  pgdata:
+  garagedata:
+  pocdata:

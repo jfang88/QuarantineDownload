@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Controlled Operational Data Release and Cross-Domain Transfer — Reference Architecture |
-| Version | 0.2 |
+| Version | 0.3 |
 | Status | Draft for architecture and security review |
 | Owner | Security Architecture |
-| Last updated | 2026-08-10 |
+| Last updated | 2026-11-27 |
 | Related documents | [`package-intake-architecture.md`](package-intake-architecture.md), [`controlled-data-release-tooling.md`](controlled-data-release-tooling.md), [`controlled-data-release-poc.md`](controlled-data-release-poc.md), [ADR-0013](adr/0013-separate-ingress-and-data-release-control-planes.md), [ADR-0014](adr/0014-controlled-data-release-sourcing-strategy.md), [ADR-0015](adr/0015-data-release-evidence-store-boundary.md) |
 
 ### Revision history
@@ -17,6 +17,7 @@
 |---|---|---|---|
 | 0.1 | 2026-08-10 | Security Architecture | Initial controlled operational-data release and cross-domain transfer reference architecture |
 | 0.2 | 2026-08-10 | Security Architecture | Reconciled ADR/sourcing/evidence boundaries; clarified vendor-return routing; added private-inspection, human-assisted portal, disconnected-transfer, forensic chain-of-custody/legal-hold, source-provenance, and evidence-minimisation requirements |
+| 0.3 | 2026-11-27 | Security Architecture | Added explicit Zip-Slip (`../` path traversal), absolute-path, symlink/hardlink escape, and special device-node protections to `NFR-SEC-DR-024` and Section 14; noted CDR (Content Disarm and Reconstruction) + inspection as the target release path for `FR-DR-038` ordinary vendor-return files |
 
 > **Status: draft reference architecture, not a deployed control environment.** This document defines a sibling control plane to the package/software intake architecture. It covers outbound and cross-domain movement of operational data such as logs, traces, crash dumps, packet captures, configuration extracts, diagnostic bundles, database extracts, and troubleshooting files. It does not authorise a transfer merely by describing it; implementation, policy approval, data classification, legal/privacy requirements, and operational ownership remain required.
 
@@ -356,7 +357,7 @@ The requirements below are deliberately written as testable statements so they c
 | FR-DR-035 | Collection evidence shall record source-system identity, collection method/API/query/path, requested and actual time window, collector identity, and relevant source timestamp/timezone or clock reference where available. |
 | FR-DR-036 | The workflow shall support an incident/forensic preservation flag that prevents automatic purge of original collected bytes and records chain-of-custody events independently from any redacted/releasable derivative. |
 | FR-DR-037 | Where an external vendor requires interactive browser upload, the solution/process shall restrict the operator to the approved final bytes and destination, re-verify the final hash before upload, capture the operator and portal receipt/reference, and remove temporary upload-session copies. |
-| FR-DR-038 | Ordinary vendor-return documents/data shall remain in inbound quarantine until secure file/content inspection has completed; absence of a generic file-ingress implementation shall block use rather than downgrade trust requirements. |
+| FR-DR-038 | Ordinary vendor-return documents/data shall remain in inbound quarantine until secure file/content inspection (and Content Disarm and Reconstruction / format sanitisation where applicable) has completed; absence of a generic file-ingress implementation shall block use rather than downgrade trust requirements. |
 | FR-DR-039 | The solution shall support approved disconnected/highly segmented transfer methods while retaining final-hash, destination, custody, inspection, encryption, receipt/import, and no-auto-execution controls. |
 
 ---
@@ -401,7 +402,7 @@ The requirements below are deliberately written as testable statements so they c
 | NFR-SEC-DR-021 | Production-to-lower-trust and external-vendor releases shall apply data-minimisation policy by default. |
 | NFR-SEC-DR-022 | Memory dumps, core dumps, packet captures, database exports, authentication logs, identity-system diagnostics, and incident/forensic evidence shall be classified as elevated-risk data types by default. |
 | NFR-SEC-DR-023 | Encrypted/password-protected archives that cannot be inspected shall not receive a clean verdict; they shall be `INCONCLUSIVE` or blocked according to policy. |
-| NFR-SEC-DR-024 | Nested archives, archive bombs, excessive compression ratios, malformed files, and parser abuse shall be constrained with maximum depth, size, expansion ratio, and processing time. |
+| NFR-SEC-DR-024 | Nested archives, archive bombs, excessive compression ratios, malformed files, and parser abuse shall be constrained with maximum depth, size, expansion ratio, and processing time, and extraction/rebuilding workers shall reject Zip-Slip (`../`) path traversal, absolute member paths, symlink/hardlink escapes, and special device/FIFO nodes. |
 | NFR-SEC-DR-025 | Redaction workspaces shall protect originals from normal consumers and preserve evidence of which transformation produced the final release bytes. |
 | NFR-SEC-DR-026 | External release shall be restricted to the minimum data necessary for the stated support purpose. |
 | NFR-SEC-DR-027 | Sensitive operational files, extracted content, archive members, or DLP/secrets evidence shall not be submitted to public or unapproved external scanning/AI/content services; external processing requires explicit data-classification, contractual, residency, and policy approval. |
@@ -625,6 +626,7 @@ The release-inspection stage should implement:
 
 - MIME/magic-based type identification;
 - archive recursion with bounded depth;
+- pre-extraction rejection of Zip-Slip (`../`) path traversal, absolute member paths, symlink/hardlink escapes, and special device/FIFO nodes;
 - maximum compressed and expanded size;
 - maximum file count;
 - compression-ratio limits;

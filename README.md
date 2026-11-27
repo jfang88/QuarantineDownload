@@ -1,8 +1,15 @@
-# Enterprise Controlled Artifact Intake and Operational Data Release — Reference Architecture
+# Enterprise Controlled Artifact Intake and Operational Data Release — Reference Architecture & Open-Source POC
 
-> **Status: draft reference architecture and POC design, not a deployed control environment.** This repository documents proposed designs for two related enterprise control problems: **controlled software/artifact ingress** and **controlled operational-data release/cross-domain transfer**. Nothing in this repository should be treated as a production control until it has been implemented, tested, approved, and operated under the organisation's governance processes.
+[![POC Acceptance & Live Demo](https://github.com/jfang88/QuarantineDownload/actions/workflows/poc-demo.yml/badge.svg)](https://github.com/jfang88/QuarantineDownload/actions/workflows/poc-demo.yml)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/jfang88/QuarantineDownload?quickstart=1)
+
+> **Status: reference architecture with a runnable open-source dual-plane POC/MVP under [`poc/`](poc/README.md) (not a production control environment).** This repository documents proposed designs and a demonstrable open-source MVP for two related enterprise control problems: **controlled software/artifact ingress** and **controlled operational-data release/cross-domain transfer**. Nothing in this repository should be treated as a production control until it has been implemented, tested, approved, and operated under the organisation's governance processes.
 >
-> The original package-intake architecture still has **9 open package/security architecture decisions**. Three additional proposed decisions now cover the new repository/data-release domain: [ADR-0013](adr/0013-separate-ingress-and-data-release-control-planes.md) (control-plane relationship), [ADR-0014](adr/0014-controlled-data-release-sourcing-strategy.md) (data-release sourcing strategy), and [ADR-0015](adr/0015-data-release-evidence-store-boundary.md) (evidence-store boundary). That makes **12 open architecture/sourcing decisions repository-wide**. See [`adr/README.md`](adr/README.md).
+> **Run the Demo on GitHub ($0 infrastructure):**
+> - **Interactive Browser Workbench:** Click **Open in GitHub Codespaces** above (or **Code → Codespaces → Create codespace on main**) — `.devcontainer/devcontainer.json` automatically installs ClamAV + YARA, seeds Domain 1 & Domain 2 demo cases, and opens the live Control Workbench on port `8080`.
+> - **Automated End-to-End Demo & Audit Report:** Open [**Actions → POC Acceptance & Live Demo**](https://github.com/jfang88/QuarantineDownload/actions/workflows/poc-demo.yml) (or click **Run workflow**) to view a full live execution report across all 32 acceptance criteria (`POC-01`..`POC-14` and `AC-DR-01`..`AC-DR-18`) and download the cryptographically verifiable `evidence-bundles-export` artifact.
+>
+> The original package-intake architecture still has **9 open package/security architecture decisions**. Three additional proposed decisions cover the repository/data-release domain: [ADR-0013](adr/0013-separate-ingress-and-data-release-control-planes.md) (control-plane relationship), [ADR-0014](adr/0014-controlled-data-release-sourcing-strategy.md) (data-release sourcing strategy), and [ADR-0015](adr/0015-data-release-evidence-store-boundary.md) (evidence-store boundary). That makes **12 open architecture/sourcing decisions repository-wide**. See [`adr/README.md`](adr/README.md).
 
 This repository describes a broader **controlled cross-boundary file movement** architecture with two distinct security directions.
 
@@ -89,8 +96,9 @@ The two domains can share identity, workflow, evidence, object storage, malware 
 
 ### Proof of concept and demonstration
 
-| Document | Purpose |
+| Document / Path | Purpose |
 |---|---|
+| [`poc/`](poc/README.md) | **Runnable open-source dual-plane MVP.** Implements Domain 1 (`pkg_*`) and Domain 2 (`rel_*`) with RS256 OIDC SoD, ClamAV, YARA, Zip-Slip/bomb archive safety, CycloneDX SBOM/ML-BOM, pickle guard, masked DLP/redaction lineage, `0444` inert destination staging, Garage S3 / Docker Compose, and 32 automated `pytest` acceptance checks. |
 | [`poc-deployment-plan.md`](poc-deployment-plan.md) | The deliberately reduced package-intake POC scope: identity model, container/VM topologies, sizing, use cases, failure simulations, acceptance criteria, and alternatives considered. |
 | [`poc-build-runbook.md`](poc-build-runbook.md) | Package-intake POC build procedure, service layout, safe test fixtures, operating runbook, demo script, troubleshooting, reset, and shutdown actions. |
 | [`controlled-data-release-poc.md`](controlled-data-release-poc.md) | **POC extension and demo runbook.** Adds a synthetic production log source, release quarantine, deterministic secrets/DLP findings, redaction, destination binding, mock OA/vendor destinations, hash/destination substitution tests, vendor-return routing, and a demonstration that file transfer cannot automatically execute a change. |

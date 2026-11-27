@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Controlled Data Release — Tooling and Implementation Guide |
-| Version | 0.2 |
+| Version | 0.3 |
 | Status | Draft for architecture and procurement review |
 | Owner | Security Architecture |
-| Last updated | 2026-08-10 |
+| Last updated | 2026-11-27 |
 | Related documents | [`controlled-data-release-architecture.md`](controlled-data-release-architecture.md), [`solution-architecture-tooling.md`](solution-architecture-tooling.md), [`enterprise-build-vs-buy-evaluation.md`](enterprise-build-vs-buy-evaluation.md), [ADR-0013](adr/0013-separate-ingress-and-data-release-control-planes.md), [ADR-0014](adr/0014-controlled-data-release-sourcing-strategy.md), [ADR-0015](adr/0015-data-release-evidence-store-boundary.md) |
 
 ### Revision history
@@ -17,6 +17,7 @@
 |---|---|---|---|
 | 0.1 | 2026-08-10 | Security Architecture | Initial controlled-data-release capability and implementation guide |
 | 0.2 | 2026-08-10 | Security Architecture | Reconciled sourcing/evidence decisions with ADRs; strengthened private inspection, human-assisted vendor uploads, disconnected transfer, destination protections, and vendor-return handling |
+| 0.3 | 2026-11-27 | Security Architecture | Added concrete self-hosted open-source candidate reference map (Gitleaks, TruffleHog, Microsoft Presidio, SFTPGo, SeaweedFS/Garage, Dangerzone CDR, Kasm/Selkies); added Zip-Slip/symlink extraction guards for inspection and archive rebuilding; linked Section 13 to the runnable `poc/` MVP |
 
 > This is a companion to the existing package-intake tooling and build-versus-buy documents. It introduces the additional capability domain required for controlled operational-data release, cross-domain transfer, and vendor-support upload. It does not select a production product.
 >
@@ -186,6 +187,7 @@ Minimum functions:
 - extension mismatch;
 - archive recursion;
 - expansion limits;
+- pre-extraction rejection of Zip-Slip (`../`) path traversal, absolute member paths, symlink/hardlink escapes, and special device/FIFO nodes;
 - encrypted archive detection;
 - malware scan;
 - YARA or equivalent pattern scan where useful;
@@ -223,6 +225,19 @@ Hash-only public reputation services are not appropriate for DLP because the sec
 
 Inspection findings and audit events should store masked values or finding fingerprints rather than copying full credentials, tokens, customer records, or sensitive text into logs and evidence systems unnecessarily.
 
+### 6.4 Concrete self-hosted open-source candidate reference map
+
+Where Pattern A (build) or the self-hosted portion of Pattern C (hybrid, pending [ADR-0014](adr/0014-controlled-data-release-sourcing-strategy.md)) is evaluated alongside commercial DLP/MFT products, the following self-hosted open-source components map to each capability category:
+
+| Capability category | Self-hosted open-source candidates | Licence & operational notes |
+|---|---|---|
+| Secrets detection | **Gitleaks** (MIT), **TruffleHog** (AGPLv3) | Run offline (`--no-verification` for TruffleHog so live credential verification does not trigger outbound egress from the inspection zone); mask raw matches before persisting findings. |
+| PII / DLP & structured text redaction | **Microsoft Presidio** (`presidio-analyzer` + `presidio-anonymizer`, MIT) + organisation regex/dictionary rules | Runs fully on-premises without external API calls; tune entity recognisers per log/export type and supplement with commercial enterprise DLP where regulated-data accuracy requires it. |
+| Release-quarantine & evidence S3 storage | **SeaweedFS** (Apache 2.0) or **Garage** (AGPLv3) | Replaces archived MinIO Community Edition (archived April 2026). Prefer SeaweedFS when S3 Versioning and Object Lock (`preservation_hold`) are enforced at the storage layer; Garage suits lightweight POCs. |
+| Managed File Transfer / SFTP & HTTPS brokering | **SFTPGo** (AGPLv3) or a dedicated destination-bound broker service | Restrict accounts to pre-configured partner/destination profiles, virtual folders, and non-executable staging paths; disable interactive shell access (`SSH` command execution). |
+| Generic vendor-return document sanitisation (CDR) | **Dangerzone** (AGPLv3, containerised pixel-to-PDF reconstruction) | Addresses the `FR-DR-038` operational bottleneck for ordinary vendor-returned PDFs/office documents/images by converting untrusted documents to sanitised PDFs in an isolated no-egress container before analyst release. |
+| Restricted human-assisted vendor upload session | **Kasm Workspaces** (community/enterprise) or **Selkies** ephemeral containerised browser | Isolates interactive browser uploads to allowlisted vendor URLs with disabled local clipboard/download persistence and automatic session destruction. |
+
 ---
 
 ## 7. Redaction and sanitisation tooling
@@ -234,7 +249,7 @@ Different data types require different techniques.
 | Text logs | Pattern masking, field removal, selected time range, selected component only |
 | JSON/XML | Remove or transform named fields, preserve schema where needed |
 | CSV/database extract | Column/row reduction, pseudonymisation, sampling, tokenisation |
-| Support archive | Remove unnecessary members, redact text/config members, rebuild archive |
+| Support archive | Validate member paths against Zip-Slip/symlink escape in an isolated workspace, remove unnecessary members, redact text/config members, rebuild canonical archive |
 | Packet capture | Capture filters, time/protocol/host reduction; specialised sanitisation where available |
 | Memory/core dump | Prefer targeted diagnostic alternatives; if essential, elevated review and specialised tooling |
 | Screenshots/documents | Manual or tool-assisted redaction with verification |
@@ -439,19 +454,19 @@ The **working recommendation**, pending ADR-0014, is hybrid: retain enterprise i
 
 ## 13. POC mapping
 
-The companion POC uses deliberately simple substitutes:
+The companion runnable MVP under [`poc/`](poc/README.md) (specified in [`controlled-data-release-poc.md`](controlled-data-release-poc.md)) uses deterministic, low-footprint open-source substitutes:
 
-| Production capability | POC substitute |
+| Production capability | POC substitute in [`poc/`](poc/README.md) |
 |---|---|
-| Enterprise IdP | Existing Keycloak POC |
-| ITSM workflow | Existing purpose-built POC portal |
-| Production source collectors | Mock-production file container + restricted worker |
-| Secure object storage | Existing S3-compatible store/separate buckets |
-| Malware inspection | Existing ClamAV/YARA |
-| Secrets/DLP | Deterministic synthetic pattern scanner |
-| Redaction | Simple text transformation worker |
-| MFT | Small transfer service with fixed destination profiles |
-| Vendor portal | Mock HTTP upload endpoint |
-| SIEM | Structured audit events / optional existing observability stack |
+| Enterprise IdP | Built-in RS256 OIDC JWT provider + JWKS (or optional Keycloak profile) |
+| ITSM workflow | FastAPI dual-plane Control Workbench UI/API |
+| Production source collectors | `mock-production` endpoint + scoped `svc-collector` identity |
+| Secure object storage | Garage S3 (replacing archived MinIO CE) or local content-versioned buckets |
+| Malware inspection | ClamAV (`clamscan`) + YARA + Zip-Slip/encryption archive guard |
+| Secrets/DLP | Deterministic no-egress pattern scanner writing masked previews + SHA-256 fingerprints |
+| Redaction | Non-destructive derivative redaction worker (`parent_object_id` lineage + new SHA-256) |
+| MFT | `svc-transfer` broker enforcing exact SHA-256 + fixed destination profile binding |
+| Vendor portal | Mock upload endpoint staging files inert (`0444`, `auto_executed=false`) + vendor-return router |
+| SIEM | Shared append-only `shared_audit_events` ledger across bounded `pkg_*` and `rel_*` tables |
 
 This keeps the demonstration deterministic and safe while preserving the architectural boundaries that matter. The POC choices do not resolve ADR-0014 or ADR-0015.

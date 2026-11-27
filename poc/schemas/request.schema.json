@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArtifactIntakeRequest",
+  "type": "object",
+  "required": ["source_url", "declared_type", "justification", "target_use", "risk_tier"],
+  "properties": {
+    "source_url": { "type": "string", "minLength": 5 },
+    "declared_type": {
+      "type": "string",
+      "enum": ["open_source", "proprietary_binary", "model"]
+    },
+    "expected_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "justification": { "type": "string", "minLength": 5 },
+    "target_use": { "type": "string", "minLength": 3 },
+    "risk_tier": {
+      "type": "string",
+      "enum": ["tier-1", "tier-2", "tier-3"]
+    },
+    "vendor_name": { "type": ["string", "null"] },
+    "model_card": { "type": ["object", "null"] }
+  },
+  "additionalProperties": false
+}

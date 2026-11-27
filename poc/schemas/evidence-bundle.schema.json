@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImmutableEvidenceBundle",
+  "type": "object",
+  "required": [
+    "bundle_version",
+    "domain",
+    "request_id",
+    "artifact_sha256",
+    "object_version_id",
+    "declared_type",
+    "detected_mime_type",
+    "acquisition",
+    "scans",
+    "lifecycle_state_at_creation",
+    "created_at",
+    "bundle_sha256"
+  ],
+  "properties": {
+    "bundle_version": { "type": "string" },
+    "domain": { "type": "string", "enum": ["artifact_ingress", "data_release"] },
+    "request_id": { "type": "string" },
+    "artifact_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "object_version_id": { "type": "string" },
+    "declared_type": { "type": "string" },
+    "detected_mime_type": { "type": "string" },
+    "acquisition": { "type": "object" },
+    "scans": { "type": "array", "items": { "type": "object" } },
+    "path_evidence": { "type": "object" },
+    "approvals": { "type": "array", "items": { "type": "object" } },
+    "cooling_off": { "type": ["object", "null"] },
+    "lifecycle_state_at_creation": { "type": "string" },
+    "created_at": { "type": "string" },
+    "bundle_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  }
+}

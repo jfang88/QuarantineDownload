@@ -1,0 +1,18 @@
+allowed_hosts:
+  - source.poc.local
+  - mock-endpoints
+  - 127.0.0.1
+allowed_schemes:
+  - http
+  - https
+max_redirects: 3
+max_download_bytes: 52428800
+# Explicit test-only mock-source exception (see poc-build-runbook.md § Troubleshooting)
+mock_source_exceptions:
+  - host: source.poc.local
+    port: 8081
+  - host: mock-endpoints
+    port: 8081
+  - host: 127.0.0.1
+    port: 8081
+    path_prefix: /mock-source/

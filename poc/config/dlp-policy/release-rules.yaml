@@ -1,0 +1,76 @@
+policy_version: "dlp-poc-v1.0"
+
+archive_limits:
+  max_depth: 3
+  max_entries: 500
+  max_uncompressed_bytes: 104857600
+  max_compression_ratio: 100.0
+  deny_path_traversal: true
+  deny_symlinks: true
+
+rules:
+  - id: SECRET_API_KEY
+    description: "Synthetic API key credential"
+    pattern: "FAKE-DEMO-API-KEY-[A-Z0-9-]+"
+    severity: high
+    disposition: redact
+    replacement: "[REDACTED:SECRET_API_KEY]"
+  - id: SECRET_PASSWORD
+    description: "Connection string password"
+    pattern: "Password=FAKE-[A-Za-z0-9_-]+"
+    severity: critical
+    disposition: redact
+    replacement: "Password=[REDACTED:SECRET_PASSWORD]"
+  - id: SECRET_CLIENT
+    description: "OAuth/client secret"
+    pattern: "client_secret=FAKE-[A-Za-z0-9_-]+"
+    severity: critical
+    disposition: redact
+    replacement: "client_secret=[REDACTED:SECRET_CLIENT]"
+  - id: CUSTOMER_IDENTIFIER
+    description: "Synthetic customer identifier"
+    pattern: "SYNTHETIC-CUSTOMER-[0-9]+"
+    severity: medium
+    disposition: redact
+    replacement: "[REDACTED:CUSTOMER_ID]"
+  - id: SYNTHETIC_EMAIL
+    description: "Synthetic user email address (.invalid TLD)"
+    pattern: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.invalid"
+    severity: medium
+    disposition: redact
+    replacement: "[REDACTED:EMAIL]"
+
+destination_profiles:
+  oa-support:
+    id: oa-support
+    name: "Internal Operational Assurance Support Store"
+    zone: "internal-oa"
+    endpoint_path: "/mock-destinations/oa-support/upload"
+    allow_change_capable_files: false
+    requires_case_reference: true
+    enabled: true
+  test-lab:
+    id: test-lab
+    name: "Lower-Trust Internal Test Lab Staging"
+    zone: "internal-test-lab"
+    endpoint_path: "/mock-destinations/test-lab/upload"
+    allow_change_capable_files: true
+    non_executable_staging: true
+    requires_case_reference: true
+    enabled: true
+  vendor-a-support:
+    id: vendor-a-support
+    name: "External Vendor A Support Portal"
+    zone: "external-vendor"
+    endpoint_path: "/mock-destinations/vendor-a-support/upload"
+    allow_change_capable_files: false
+    requires_case_reference: true
+    enabled: true
+
+allowed_source_scopes:
+  - app-clean.log
+  - app-sensitive.log
+  - support-config.txt
+  - incident-evidence.log
+  - disable-firewall.ps1
+  - encrypted-bundle.zip

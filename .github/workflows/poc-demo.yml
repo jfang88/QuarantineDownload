@@ -1,0 +1,72 @@
+name: POC Acceptance & Live Demo
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "poc/**"
+      - ".github/workflows/poc-demo.yml"
+      - ".devcontainer/**"
+      - "README.md"
+  pull_request:
+    paths:
+      - "poc/**"
+      - ".github/workflows/poc-demo.yml"
+  workflow_dispatch:
+    inputs:
+      simulate_compromise_recall:
+        description: "Run Stage 11b post-approval IOC compromise & recall simulation"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  dual-plane-poc-demo:
+    name: Acceptance Suite & Dual-Plane Live Demo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: poc/requirements.txt
+
+      - name: Install open-source security scanners (ClamAV, YARA, libmagic)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clamav yara file
+          clamscan --version
+          yara --version
+          file --version | head -n 1
+
+      - name: Install POC Python dependencies
+        working-directory: poc
+        run: pip install -r requirements.txt
+
+      - name: Run 32-criterion acceptance test suite (Domain 1 & Domain 2)
+        working-directory: poc
+        run: PYTHONPATH=. pytest -v tests/test_poc_acceptance.py
+
+      - name: Execute scripted dual-plane demo & publish GitHub Step Summary
+        working-directory: poc
+        env:
+          DEMO_EXPORT_DIR: ${{ runner.temp }}/quarantine-demo-export
+          DEMO_RUN_RECALL: ${{ inputs.simulate_compromise_recall != false }}
+        run: python3 scripts/run-github-demo-report.py
+
+      - name: Upload verifiable evidence bundles & shared audit ledger
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-bundles-export
+          path: |
+            ${{ runner.temp }}/quarantine-demo-export/DEMO_SUMMARY.md
+            ${{ runner.temp }}/quarantine-demo-export/shared-audit-ledger.json
+            ${{ runner.temp }}/quarantine-demo-export/evidence-bundles/
+          retention-days: 14

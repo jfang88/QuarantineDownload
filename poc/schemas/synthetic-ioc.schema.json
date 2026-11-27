@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SyntheticIOCFeed",
+  "type": "object",
+  "required": ["feed_version", "updated_at", "compromised_sha256"],
+  "properties": {
+    "feed_version": { "type": "string" },
+    "updated_at": { "type": "string" },
+    "compromised_sha256": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sha256", "reason", "severity"],
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "reason": { "type": "string" },
+          "severity": { "type": "string", "enum": ["medium", "high", "critical"] }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+rule POC_Synthetic_Post_Approval_Compromise
+{
+    meta:
+        purpose = "Safe POC recall simulation"
+        severity = "high"
+    strings:
+        $marker = "PACKAGE-INTAKE-GOOD"
+    condition:
+        $marker
+}

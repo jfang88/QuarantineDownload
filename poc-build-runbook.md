@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Package Intake POC Build Runbook and Demo Script |
-| Version | 1.2 |
-| Status | Draft for review |
+| Version | 1.3 |
+| Status | Implemented MVP in `poc/` |
 | Owner | Security Architecture |
-| Last updated | 2026-08-02 |
+| Last updated | 2026-11-27 |
 
 ### Revision history
 
@@ -17,10 +17,11 @@
 | 1.0 | 2026-08-02 | Security Architecture | Initial POC build runbook — Compose services, build procedure, demo script, troubleshooting |
 | 1.1 | 2026-08-02 | Security Architecture | Propagated the lifecycle state renames from `poc-deployment-plan.md` v1.1 through the demo script and troubleshooting sections; removed the ambiguous `sandbox` Compose profile row and replaced it with a documented manual-VM procedure; added a 16 GB laptop start profile alongside the existing recommended profile |
 | 1.2 | 2026-08-02 | Security Architecture | Added a References section pointing to `poc-deployment-plan.md`'s verified claims and listing this document's own unverified ones |
+| 1.3 | 2026-11-27 | Security Architecture | Linked to the runnable dual-plane open-source implementation under `poc/`, `.devcontainer/` (GitHub Codespaces), and `.github/workflows/poc-demo.yml` (GitHub Actions automated demo & evidence export); added Zip-Slip archive safety, live byte-hash verification, Garage S3, and `clamd` memory-reload guidance |
 
 ## Purpose
 
-This runbook describes how to build, operate, demonstrate, reset, and shut down the package-intake POC defined in [`poc-deployment-plan.md`](poc-deployment-plan.md).
+This runbook describes how to build, operate, demonstrate, reset, and shut down the package-intake POC defined in [`poc-deployment-plan.md`](poc-deployment-plan.md). A complete runnable open-source MVP covering both Domain 1 (Artifact Ingress) and Domain 2 (Controlled Operational-Data Release, [`controlled-data-release-poc.md`](controlled-data-release-poc.md)) is now checked into [`poc/`](poc/README.md) and can be launched immediately via `./poc/scripts/run-local.sh`, `docker compose --profile core up -d`, GitHub Codespaces, or the GitHub Actions demo workflow.
 
 It is written as an implementation guide rather than a production operating procedure. Replace example secrets, hostnames, images, and fixture hashes before use. Pin all container images and downloaded tools to tested immutable digests in the actual implementation.
 
@@ -827,10 +828,10 @@ Confirm PostgreSQL and object storage completed a clean shutdown before powering
 
 ### ClamAV consumes too much memory
 
-- Stop optional services.
-- Serialize scans.
-- Allocate additional memory to the scanner container.
-- Start ClamAV shortly before the demo and stop it afterward.
+- Set `ConcurrentDatabaseReload no` in `clamd.conf` so signature updates do not double-buffer ~3.5–4.5 GB in RAM during `freshclam` reloads.
+- For deterministic POC demonstrations on constrained hosts, use one-shot `clamscan -d config/clamav/poc-eicar.ndb` (`< 30 MB` RAM, as implemented in `poc/app/scanners.py`) instead of an always-on full-DB `clamd` daemon.
+- Stop optional services and serialize scans.
+- Start full `clamd` shortly before the demo and stop it afterward when testing full signature sets.
 
 ### Grype or vulnerability database update fails
 

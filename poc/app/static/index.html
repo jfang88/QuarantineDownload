@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuarantineDownload — Controlled Cross-Boundary File Movement POC</title>
+  <meta name="description" content="Open-source reference control plane for Controlled Software/Artifact Ingress and Operational-Data Release with OIDC SoD, ClamAV, YARA, DLP redaction, and immutable evidence." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="top-bar">
+    <div class="brand-group">
+      <h1>QuarantineDownload Control Workbench</h1>
+      <p class="brand-subtitle">Sibling Control Planes: Controlled Artifact Ingress &amp; Operational-Data Release (ADR-0013 / ADR-0015)</p>
+    </div>
+
+    <div class="identity-switcher">
+      <label for="oidc-persona-select">Active OIDC Session:</label>
+      <select id="oidc-persona-select" aria-label="Select OIDC Demo Persona"></select>
+      <span id="oidc-claims-badge" class="identity-meta">Authenticating...</span>
+    </div>
+  </header>
+
+  <nav class="plane-nav" aria-label="Control Planes">
+    <div class="tab-list" role="tablist">
+      <button id="tab-btn-ingress" class="tab-btn active" role="tab" aria-selected="true" data-tab="ingress">
+        Domain 1: Artifact Ingress (In)
+      </button>
+      <button id="tab-btn-release" class="tab-btn" role="tab" aria-selected="false" data-tab="release">
+        Domain 2: Operational Data Release (Out)
+      </button>
+      <button id="tab-btn-audit" class="tab-btn" role="tab" aria-selected="false" data-tab="audit">
+        Shared Audit Ledger &amp; Lab Controls
+      </button>
+    </div>
+    <div id="runtime-health-bar" class="runtime-indicators">Loading scanner &amp; storage status...</div>
+  </nav>
+
+  <main class="workspace">
+    <div id="global-toast" class="banner-toast hidden" role="status">
+      <span id="global-toast-text"></span>
+      <button id="global-toast-close" class="btn" type="button">Dismiss</button>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- TAB 1: DOMAIN 1 — CONTROLLED SOFTWARE & ARTIFACT INGRESS          -->
+    <!-- ================================================================ -->
+    <section id="view-ingress" class="tab-view">
+      <div class="split-grid">
+        <div>
+          <div class="panel" style="margin-bottom: 16px;">
+            <div class="panel-header">
+              <h2>Submit Artifact Intake Request</h2>
+            </div>
+            <div class="panel-body">
+              <div class="field-group">
+                <label for="d1-template-select">Load Deterministic Demo Scenario</label>
+                <select id="d1-template-select"></select>
+              </div>
+              <form id="d1-submit-form">
+                <div class="field-group">
+                  <label for="d1-source-url">Source URL (Allowlisted / Hostile Input Tested)</label>
+                  <input id="d1-source-url" class="mono-input" type="text" required />
+                </div>
+                <div class="field-group">
+                  <label for="d1-declared-type">Artifact Path</label>
+                  <select id="d1-declared-type">
+                    <option value="open_source">Path A — Open Source / Archive (SBOM &amp; SCA)</option>
+                    <option value="proprietary_binary">Path B — Proprietary Binary / Vendor Manifest</option>
+                    <option value="model">Path C — AI/ML Model (Safetensors / Pickle Policy)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="d1-expected-sha">Expected SHA-256 (Optional)</label>
+                  <input id="d1-expected-sha" class="mono-input" type="text" placeholder="64-hex SHA-256" />
+                </div>
+                <div class="field-group">
+                  <label for="d1-risk-tier">Risk Tier</label>
+                  <select id="d1-risk-tier">
+                    <option value="tier-3">Tier 3 (Standard Library / Utility)</option>
+                    <option value="tier-2">Tier 2 (Service Agent / Model Weights)</option>
+                    <option value="tier-1">Tier 1 (Toolchain / Kernel / Privileged)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="d1-justification">Business Justification</label>
+                  <input id="d1-justification" type="text" required />
+                </div>
+                <div class="btn-row">
+                  <button id="d1-submit-btn" class="btn btn-primary" type="submit">Submit Intake Request</button>
+                  <button id="d1-recheck-btn" class="btn" type="button" title="Run Stage 11b Recheck across APPROVED inventory">
+                    Run Stage 11b Recheck
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Domain 1 Intake Queue</h2>
+              <button id="d1-refresh-btn" class="btn" type="button">Refresh</button>
+            </div>
+            <ul id="d1-request-list" class="request-list"></ul>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Artifact Lifecycle, Chain of Custody &amp; Scan Verdicts</h2>
+            <span id="d1-detail-state-badge"></span>
+          </div>
+          <div id="d1-detail-body" class="panel-body">
+            <div class="empty-state">Select or submit an intake request to inspect acquisition telemetry, ClamAV/YARA/SBOM verdicts, and promotion controls.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 2: DOMAIN 2 — CONTROLLED OPERATIONAL-DATA RELEASE            -->
+    <!-- ================================================================ -->
+    <section id="view-release" class="tab-view hidden">
+      <div class="split-grid">
+        <div>
+          <div class="panel" style="margin-bottom: 16px;">
+            <div class="panel-header">
+              <h2>Request Operational-Data Release</h2>
+            </div>
+            <div class="panel-body">
+              <div class="field-group">
+                <label for="d2-template-select">Load Deterministic Release Scenario</label>
+                <select id="d2-template-select"></select>
+              </div>
+              <form id="d2-submit-form">
+                <div class="field-group">
+                  <label for="d2-source-scope">Scoped Mock-Production File</label>
+                  <select id="d2-source-scope">
+                    <option value="app-clean.log">app-clean.log (Clean operational log)</option>
+                    <option value="app-sensitive.log">app-sensitive.log (API key, DB password, PII)</option>
+                    <option value="support-config.txt">support-config.txt (Client secret config)</option>
+                    <option value="incident-evidence.log">incident-evidence.log (Forensic incident log)</option>
+                    <option value="disable-firewall.ps1">disable-firewall.ps1 (Change-capable script test)</option>
+                    <option value="encrypted-bundle.zip">encrypted-bundle.zip (Uninspectable archive)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="d2-dest-profile">Fixed Destination Profile (No Arbitrary URLs)</label>
+                  <select id="d2-dest-profile"></select>
+                </div>
+                <div class="field-group">
+                  <label for="d2-case-ref">Support / Change Ticket Reference</label>
+                  <input id="d2-case-ref" class="mono-input" type="text" value="CASE-DEMO-001" required />
+                </div>
+                <div class="field-group">
+                  <label for="d2-purpose">Business Purpose</label>
+                  <input id="d2-purpose" type="text" required />
+                </div>
+                <div class="checkbox-row">
+                  <input id="d2-hold-checkbox" type="checkbox" />
+                  <label for="d2-hold-checkbox" style="margin:0;">Apply Forensic Preservation / Legal Hold on Original</label>
+                </div>
+                <div class="btn-row">
+                  <button id="d2-submit-btn" class="btn btn-primary" type="submit">Submit Release Request</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Domain 2 Data-Release Queue</h2>
+              <button id="d2-refresh-btn" class="btn" type="button">Refresh</button>
+            </div>
+            <ul id="d2-request-list" class="request-list"></ul>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Collection Provenance, Masked DLP Findings &amp; Transfer Binding</h2>
+            <span id="d2-detail-state-badge"></span>
+          </div>
+          <div id="d2-detail-body" class="panel-body">
+            <div class="empty-state">Select or submit an operational-data release request to inspect collection scope, masked secrets/DLP findings, redaction lineage, and non-executable transfer receipts.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 3: SHARED APPEND-ONLY AUDIT & SIMULATION CONTROLS            -->
+    <!-- ================================================================ -->
+    <section id="view-audit" class="tab-view hidden">
+      <div class="panel" style="margin-bottom: 20px;">
+        <div class="panel-header">
+          <h2>Demonstration Failure &amp; Post-Approval Compromise Simulators</h2>
+          <span class="mono" style="color: var(--ink-secondary);">Requires security_analyst or platform_admin</span>
+        </div>
+        <div class="panel-body">
+          <div class="btn-row">
+            <button id="sim-toggle-clamav" class="btn" type="button">Toggle ClamAV Outage (INCONCLUSIVE Test)</button>
+            <button id="sim-toggle-yara-recall" class="btn" type="button">Toggle Post-Approval YARA Recall Rule</button>
+            <button id="sim-reset-all" class="btn btn-danger" type="button">Reset Entire Demo Environment (platform_admin)</button>
+          </div>
+          <pre id="sim-status-json" class="code-drawer" style="margin-top: 12px;"></pre>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Shared Append-Only Audit Ledger (Allowed &amp; Denied Transitions)</h2>
+          <div class="btn-row">
+            <select id="audit-domain-filter" aria-label="Filter audit domain" style="width: auto;">
+              <option value="">All Domains</option>
+              <option value="artifact_ingress">Domain 1: artifact_ingress</option>
+              <option value="data_release">Domain 2: data_release</option>
+            </select>
+            <button id="audit-refresh-btn" class="btn" type="button">Refresh Audit Log</button>
+          </div>
+        </div>
+        <div class="panel-body" style="padding: 0; overflow-x: auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Domain</th>
+                <th>Entity</th>
+                <th>Action</th>
+                <th>Outcome</th>
+                <th>Transition</th>
+                <th>OIDC Actor (Roles)</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Package Intake POC Deployment Plan |
-| Version | 1.2 |
-| Status | Draft for review |
+| Version | 1.3 |
+| Status | Draft for review (runnable MVP implemented under `poc/`) |
 | Owner | Security Architecture |
-| Last updated | 2026-08-02 |
+| Last updated | 2026-11-27 |
 
 ### Revision history
 
@@ -17,10 +17,11 @@
 | 1.0 | 2026-08-02 | Security Architecture | Initial POC deployment plan — scope, identity model, topology, sizing, use cases, acceptance criteria |
 | 1.1 | 2026-08-02 | Security Architecture | Aligned the POC lifecycle state names with `package-intake-architecture.md`'s formal state machine (ADR-0003) and added an explicit scope-cut mapping; completed the evidence-by-transition table; clarified the sandbox profile is a manual, separately-wired VM rather than a Compose profile; noted the portal/model-registry choices are demo conveniences, not resolutions of ADR-0006/ADR-0007; added a true minimal profile sized for a 16 GB Docker Desktop laptop alongside the existing 32 GB "recommended demo" tier |
 | 1.2 | 2026-08-02 | Security Architecture | Added a References section distinguishing claims independently verified against a live source this session (Docker Desktop/WSL2 memory behavior, OWASP SSRF ranges, EICAR) from claims not re-checked |
+| 1.3 | 2026-11-27 | Security Architecture | Documented the runnable dual-plane open-source MVP in `poc/`; replaced archived MinIO CE (archived April 2026) with Garage / SeaweedFS; documented `clamd` concurrent-reload RAM spikes vs. one-shot `clamscan -d`, Keycloak heap sizing (`-Xmx512m`) vs. lightweight RS256 OIDC, and the combined Domain 1 + Domain 2 ultra-low-RAM demo profile (~90 MB `lite` / ~600 MB `compose`) suitable for GitHub Codespaces, GitHub Actions, and 12 GB free-tier ARM VMs |
 
 ## Document purpose
 
-This document turns the reference architecture into a demonstrable proof of concept (POC). It is intentionally smaller than the production target. The POC proves the control flow, identity boundaries, evidence model, artifact lifecycle, and recall behaviour without requiring every production product, licence, feed, sandbox, or high-availability feature.
+This document turns the reference architecture into a demonstrable proof of concept (POC), implemented as a runnable open-source dual-plane MVP in [`poc/`](poc/README.md) alongside [`poc-build-runbook.md`](poc-build-runbook.md) and [`controlled-data-release-poc.md`](controlled-data-release-poc.md). It is intentionally smaller than the production target. The POC proves the control flow, identity boundaries, evidence model, artifact lifecycle, and recall behaviour without requiring every production product, licence, feed, sandbox, or high-availability feature.
 
 The companion document, [`poc-build-runbook.md`](poc-build-runbook.md), contains the build steps, operating procedures, demo script, and reset actions.
 
@@ -301,9 +302,15 @@ The figures below are planning estimates for a low-concurrency demonstration, no
 
 | Profile | vCPU | RAM | Storage | Suitable for |
 |---|---:|---:|---:|---|
-| Minimal core | 6-8 | 12-16 GB | 80-120 GB SSD | Identity, portal, database, object store, fetcher, ClamAV/YARA, small fixtures. |
+| **Ultra-light MVP (`poc/` `lite` or `compose core`)** | **2–4** | **0.5–2 GB** | **10–20 GB SSD** | **Both Domain 1 & Domain 2** using built-in RS256 OIDC, one-shot `clamscan -d` against targeted demo signatures, YARA, Garage S3 / local buckets, and SQLite (`~90 MB` RAM) or PostgreSQL + Garage (`~600 MB` RAM). Runs at \$0 in GitHub Codespaces, GitHub Actions, or a 2 OCPU / 12 GB Oracle Cloud Always Free ARM VM. |
+| Minimal core (full Keycloak + `clamd` full DB) | 6-8 | 12-16 GB | 80-120 GB SSD | Full Quarkus Keycloak, portal, PostgreSQL, Garage/SeaweedFS object store, fetcher, resident `clamd` full signature DB + YARA, small fixtures. |
 | Recommended demo | 10-12 | 24-32 GB | 150-250 GB SSD | Adds Syft/Grype, optional Dependency-Track, observability, concurrent scans. |
 | Extended lab | 16+ | 48-64 GB | 300-500 GB SSD | Adds larger artifacts, multiple workers, Linux sandbox, and more retained scan data. |
+
+> **Key memory & upstream tooling notes from POC implementation:**
+> - **`clamd` reload spikes:** Resident `clamd` with the full daily/main signature DB holds ~1.5–2 GB in RAM, **spiking to 3.5–4.5 GB during concurrent `freshclam` reloads** (double-buffering signature trees). Set `ConcurrentDatabaseReload no` on constrained hosts, or use one-shot `clamscan -d` with targeted test signatures (`poc/config/clamav/poc-eicar.ndb`, `< 30 MB` RAM) for deterministic demos.
+> - **Keycloak heap sizing:** Cap Quarkus JVM memory (`JAVA_OPTS_APPEND="-Xms256m -Xmx512m"`) when running `--profile enterprise-idp` on 8–16 GB hosts, or use `poc/`'s built-in RS256 OIDC issuer / CNCF Dex (~30 MB RAM) for low-cost environments.
+> - **Archived MinIO Community Edition:** Upstream MinIO CE was archived in April 2026; `poc/compose.yaml` uses **Garage** (`dxflrs/garage`) for S3-compatible object storage (~50 MB RAM), while production WORM/Object Lock evaluations should use **SeaweedFS** (Apache 2.0) or managed S3.
 
 ### Docker Desktop on a laptop: does it fit on 16 GB or 32 GB?
 

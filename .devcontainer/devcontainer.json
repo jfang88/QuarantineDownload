@@ -1,0 +1,21 @@
+{
+  "name": "QuarantineDownload Dual-Plane POC",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12-bookworm",
+  "onCreateCommand": "sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clamav yara file sqlite3 && pip install -r poc/requirements.txt && chmod +x poc/scripts/*.sh",
+  "postAttachCommand": "./poc/scripts/codespaces-start.sh",
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "QuarantineDownload Control Workbench",
+      "onAutoForward": "openPreview"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "python.testing.pytestEnabled": true,
+        "python.testing.pytestArgs": ["poc/tests"]
+      }
+    }
+  }
+}

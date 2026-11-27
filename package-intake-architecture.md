@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Enterprise Package Intake and Approved Repository Architecture |
-| Version | 1.12 |
+| Version | 1.13 |
 | Status | Draft for review |
 | Owner | Security Architecture |
-| Last updated | 2026-08-02 |
+| Last updated | 2026-11-27 |
 
 ### Revision history
 
@@ -27,6 +27,7 @@
 | 1.10 | 2026-08-02 | Security Architecture | Corrected the Overview's unverified "Notepad++ 8.6.4" claim to the real, verified Notepad++ "Chrysalis" update-infrastructure compromise (CVE-2025-15556); added XZ Utils, SolarWinds, and CCleaner as further delayed-discovery precedent; replaced Stage 11b's flat nightly/weekly recheck cadence with an age-based tapering schedule (daily for 0–30 days since promotion, weekly through 180 days, monthly after) and updated the rate-limit budgeting logic to allocate across both risk tier and age cadence |
 | 1.11 | 2026-08-02 | Security Architecture | Added fast-detection precedent (`ua-parser-js`, ~4-hour exposure; PyTorch `torchtriton`, ~5-day exposure) to the Overview to justify the 0–30-day daily recheck tier; added real compromised-model-weight precedent for Path C (JFrog's 100+ malicious Hugging Face models; the PoisonGPT proof-of-concept), with all four claims added to References as verified this session |
 | 1.12 | 2026-08-02 | Security Architecture | Added recent high-profile precedent to the Overview: the Sept 2025 npm `chalk`/`debug` compromise, the Shai-Hulud self-propagating npm worm (Sept–Nov 2025, CISA alert), the March 2026 `axios`/`LiteLLM` compromises (the latter in the same wave as the Trivy compromise already cited in this document), the May 2026 "Megalodon" GitHub campaign (CISA alert), and two older canonical incidents (Polyfill.io 2024, 3CX 2023); all seven added to References with primary-source citations verified this session |
+| 1.13 | 2026-11-27 | Security Architecture | Added explicit archive-extraction safety controls (Zip-Slip `../` path traversal, absolute-path writes, symlink/hardlink escape, and special device/FIFO rejection) to Stage 6; added byte-level storage-integrity SHA-256 verification against the append-only intake ledger in Stage 9/10/11b (resolving H2 remnant); added `completeness` alongside `coverage` for partial vendor BOM evidence |
 
 > **9 architecture decisions are still open** and are not yet reflected as final in this document — controls described below may change once they're resolved. That includes the top-level question of whether this control model should be built as described, bought from commercial vendors, or built as a thin layer over bought components (see [ADR-0012](adr/0012-build-vs-buy-vs-hybrid-sourcing-strategy.md) and [`enterprise-build-vs-buy-evaluation.md`](enterprise-build-vs-buy-evaluation.md)). See [`adr/README.md`](adr/README.md) for the full register (what's decided, what isn't, and why), or jump to [Open decisions](#open-decisions) at the bottom of this document for the list scoped to this file.
 
@@ -695,10 +696,10 @@ A product that provides capability 1 does not automatically provide capability 2
 | Windows user mode | EXE, MSI, DLL, scripts | CAPE sandbox or an isolated Windows test VM |
 | Windows kernel | Drivers | Signature and catalog checks, static driver analysis, isolated test VM/hardware where supported — CAPE's user-mode guest does not exercise kernel-mode code paths |
 | Linux | ELF, RPM, DEB, shell installers | Disposable Linux VM, Kata, or gVisor with syscall and network monitoring (the same no-egress isolation pattern used for models, below) |
-| Firmware | Images, update capsules | Firmware extraction and file-system analysis, binwalk-style static inspection, vendor signature checks, and QEMU/FirmAE emulation or test hardware where feasible |
+| Firmware | Images, update capsules | Firmware extraction (isolated/unprivileged, enforcing path-traversal and symlink-escape guards) and file-system analysis, binwalk-style static inspection, vendor signature checks, and QEMU/FirmAE emulation or test hardware where feasible |
 | Containers | OCI images | Layer/SBOM analysis (Path A) plus sandboxed runtime behaviour tests |
 | AI/ML models | Safetensors, GGUF, legacy checkpoints | Resource-limited, no-egress, syscall-monitored load harness (see Path C) — not CAPE's Windows-guest design |
-| Non-executable data | Archives, datasets | Structural validation, content policy checks, decompression-bomb and archive-depth limits |
+| Non-executable data | Archives, datasets | Structural validation, content policy checks, decompression-bomb and archive-depth limits, plus pre-extraction rejection of Zip-Slip (`../`) path traversal, absolute member paths, symlink/hardlink escapes, and special device/FIFO nodes |
 
 Each profile must return one of four outcomes, and the pipeline must define fail-closed behaviour for the last two:
 
@@ -728,9 +729,9 @@ Record and attach sandbox detonation, load-test, or specialised-analysis reports
 
 ### Stage 9 · Promotion review
 
-- Promote the already-verified artifact — not a re-download from the internet. Chain of custody must be unbroken.
+- Promote the already-verified artifact — not a re-download from the internet — and re-verify the quarantined object's live byte SHA-256 against the intake ledger immediately before server-side promotion. Chain of custody must be unbroken.
 - Require sign-off from both a security reviewer and the named artifact owner, **enforced by the platform, not merely documented as policy.** Verify the selected request-portal product and licence tier actually blocks promotion on missing or insufficient approval before relying on this control — a portal product whose free/community tier only offers an optional, non-blocking approval widget does not satisfy this requirement as written, and either a higher licence tier or an equivalent enforced gate (e.g., a required automated status check tied to a separate approval-record system) must be substituted. See the tooling guide's licensing and edition decision matrix for the specific gap this creates on a GitLab Community Edition deployment.
-- For proprietary path: confirm vendor advisory record is complete, CMDB entry created with expected platform signing identity recorded, and vendor bulletin subscription reference documented before promotion.
+- For proprietary path: confirm vendor advisory record is complete (recording SBOM `coverage`, `completeness`, `generator`, `source`, and `confidence`), CMDB entry created with expected platform signing identity recorded, and vendor bulletin subscription reference documented before promotion.
 - For model path: confirm model card, license, and lineage record is complete, pinned hub revision SHA recorded as the drift-detection baseline, and CMDB entry created before promotion.
 - Confirm the governing approval has not expired.
 
@@ -772,7 +773,7 @@ This tapering reduces, but does not eliminate, the budget-growth problem describ
 
 The recheck job performs the following steps:
 
-**Step 1 — Extract inventory hashes from Nexus.** Query the Nexus REST API to retrieve SHA-256 hashes and artifact metadata for all components in the approved repository groups.
+**Step 1 — Extract inventory hashes and re-verify byte-level storage integrity.** Query the repository REST API for approved artifacts, and recompute the live SHA-256 of the stored bytes against the canonical intake-time SHA-256 recorded in the append-only evidence database. Any mismatch indicates storage-layer tampering or corruption (which external hash-reputation lookups on metadata alone would miss) and immediately transitions the artifact to `SUSPENDED` with a high-priority security alert.
 
 **Step 2 — VirusTotal hash recheck.** Submit each SHA-256 to the VirusTotal hash lookup API. Flag any hash returning detections from two or more AV engines for human review. A single engine detection may be a false positive; two or more is a meaningful signal.
 

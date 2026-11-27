@@ -5,11 +5,11 @@
 | Field | Value |
 |---|---|
 | Repository | `jfang88/QuarantineDownload` |
-| Documents reviewed | `package-intake-architecture.md`, `solution-architecture-tooling.md`, `README.md` |
-| Review date | 2026-08-02 |
-| Review status | Living document — tracks resolution status against the two main documents as they change |
-| Change type | Documentation and design corrections; no production implementation changes |
-| Version | 1.1 |
+| Documents reviewed | `package-intake-architecture.md`, `solution-architecture-tooling.md`, `controlled-data-release-architecture.md`, `controlled-data-release-tooling.md`, `poc-deployment-plan.md`, `poc-build-runbook.md`, `README.md` |
+| Review date | 2026-11-27 |
+| Review status | Living document — tracks resolution status against the architecture, tooling, and POC documents as they change |
+| Change type | Architecture/tooling corrections and runnable dual-plane open-source POC (`poc/`) |
+| Version | 1.2 |
 
 ### Revision history
 
@@ -17,21 +17,34 @@
 |---|---|---|
 | 1.0 | 2026-08-02 | Initial review — 5 Critical, 7 High, 6 Medium findings, plus per-document edit lists, implementation sequence, acceptance criteria, and references |
 | 1.1 | 2026-08-02 | Audited every finding against the current state of both main documents (verified by direct grep/read, not from memory). Added a resolution-status summary and a prominent "Outstanding" section grouping every not-fully-resolved item, so this document leads with what's still open rather than requiring a read-through to find it. Moved fully-resolved findings to an audit-trail section. Annotated the per-document edit lists, implementation sequence, and acceptance criteria with status. Added verification status to the references list. |
+| 1.2 | 2026-11-27 | Completed second repository-wide review covering both Domain 1 (Ingress) and Domain 2 (Controlled Operational-Data Release) plus POC implementation: (1) replaced archived MinIO Community Edition (archived April 2026, AGPLv3) with SeaweedFS / Garage and added S3 storage to the licensing matrix; (2) added Zip-Slip (`../`), absolute-path, symlink/hardlink escape, and special device-node extraction protections across both domains; (3) resolved H2 remnant (scheduled & live byte-level storage SHA-256 verification), H3 remnant (`completeness` field), and C4 remnant (renamed stack summary heading); (4) added concrete self-hosted OSS candidate map to `controlled-data-release-tooling.md`; (5) documented `clamd` concurrent-reload RAM spikes, Keycloak heap caps, and ultra-low-RAM POC profile (`~90 MB` `lite` / `~600 MB` `compose`); (6) implemented and verified the 32-criterion runnable dual-plane MVP in `poc/` with GitHub Codespaces & GitHub Actions demo automation. |
 
 ## Resolution status summary
 
 | Category | Total | Fully resolved | Partially resolved (remnant open — see below) | Open |
 |---|---:|---:|---:|---:|
-| Critical (C1–C5) | 5 | 2 | 3 | 0 |
-| High (H1–H7) | 7 | 3 | 4 | 0 |
+| Critical (C1–C5) | 5 | 3 | 2 | 0 |
+| High (H1–H7) | 7 | 5 | 2 | 0 |
 | Medium (M1–M6) | 6 | 3 | 1 | 2 |
-| **Total findings** | **18** | **8** | **8** | **2** |
+| Nov 2026 Cross-Domain Findings (N1–N5) | 5 | 5 | 0 | 0 |
+| **Total findings** | **23** | **16** | **5** | **2** |
 
-"Partially resolved" means the core recommendation was implemented but at least one explicit sub-item from the original recommended change was not — these are not rounding errors, each remnant is named specifically in "Outstanding" below. Every status below was checked directly against the current file content on 2026-08-02, not asserted from memory of earlier work.
+"Partially resolved" means the core recommendation was implemented but at least one explicit sub-item from the original recommended change was not — these are not rounding errors, each remnant is named specifically in "Outstanding" below. Every status below was checked directly against the current file content on 2026-11-27.
 
 ## Executive summary
 
-The documents provide a strong foundation: they use a single controlled intake path, distinguish open-source packages, proprietary binaries, and AI/ML models, preserve chain of custody, and include post-approval re-evaluation and recall. The original review's largest concerns — overstating what a tool or data source proves, describing features that require different licences, and implementation examples that didn't match supported product APIs — have been substantially addressed. What remains open is narrower and mostly structural: a control-ID traceability matrix that was explicitly deferred rather than built, a handful of specific sub-recommendations that didn't get carried through when the parent finding was fixed (digest pinning, a storage-integrity hash recheck, basic-auth removal), and one deliberate product decision that went the opposite direction from this review's original recommendation (keeping the VirusTotal Public API in place, with caveats, rather than removing it).
+The documents provide a strong foundation across both sibling control planes: controlled software/artifact ingress (Domain 1) and controlled operational-data release (Domain 2), backed by a runnable open-source MVP under [`poc/`](poc/README.md). The November 2026 review pass resolved three previously open remnants (byte-level storage-integrity hash verification, partial-BOM `completeness`, and the licence-blind stack summary heading) and remediated five newly identified cross-domain/2026 ecosystem gaps: replacing archived MinIO Community Edition with SeaweedFS/Garage, adding Zip-Slip and symlink-escape archive extraction controls across both domains, documenting concrete self-hosted open-source DLP/secrets/MFT/CDR candidates for Domain 2, addressing `clamd` reload memory spikes for low-cost demo hosts, and delivering automated end-to-end verification (`POC-01`..`POC-14` and `AC-DR-01`..`AC-DR-18`).
+
+## Resolved in v1.2 (November 2026 Review Pass)
+
+- **N1 (Archived MinIO Community Edition & AGPLv3 omission)** — Resolved. Upstream MinIO CE was archived in April 2026; `solution-architecture-tooling.md`, `controlled-data-release-tooling.md`, `poc-deployment-plan.md`, and `poc/compose.yaml` now specify **SeaweedFS** (Apache 2.0, S3 Versioning + Object Lock) or **Garage** (lightweight Rust S3 store for POCs) and document the licensing boundary in the decision matrix.
+- **N2 (Archive extraction safety — Zip-Slip & symlink escapes)** — Resolved. Both `package-intake-architecture.md` (Stage 6) and `controlled-data-release-architecture.md` (`NFR-SEC-DR-024`, Section 14) plus tooling guides now require pre-extraction rejection of `../` Zip-Slip traversal, absolute member paths, symlink/hardlink escapes, and special device/FIFO nodes; enforced and tested in `poc/app/scanners.py`.
+- **N3 (Domain 2 OSS tooling specificity & `FR-DR-038` CDR path)** — Resolved. `controlled-data-release-tooling.md` § 6.4 now maps concrete self-hosted OSS candidates (Gitleaks, TruffleHog `--no-verification`, Microsoft Presidio, SFTPGo, SeaweedFS/Garage, Dangerzone CDR for vendor-return documents, Kasm/Selkies) without pre-empting [ADR-0014](adr/0014-controlled-data-release-sourcing-strategy.md).
+- **N4 (POC RAM bloat, `clamd` double-buffered reload spikes & combined sizing)** — Resolved. `poc-deployment-plan.md` and `poc-build-runbook.md` document `ConcurrentDatabaseReload no`, one-shot `clamscan -d`, Keycloak `-Xmx512m`, and the combined dual-plane ultra-light profile (`~90 MB` `lite` / `~600 MB` `compose`).
+- **N5 (Runnable POC & automated acceptance testing)** — Resolved. Implemented under [`poc/`](poc/README.md) with 32 passing acceptance criteria (`poc/tests/test_poc_acceptance.py`), 1-click GitHub Codespaces (`.devcontainer/`), and automated GitHub Actions demo reporting (`.github/workflows/poc-demo.yml`).
+- **H2 remnant (Byte-level storage-integrity hash recheck)** — Resolved in `package-intake-architecture.md` (Stage 9 & Stage 11b Step 1), `solution-architecture-tooling.md` (Stage 11b), and enforced in `poc/app/storage.py::verify_live_sha256`.
+- **H3 remnant (`completeness` field on partial BOMs)** — Resolved in `package-intake-architecture.md` Stage 9 and `poc/app/scanners.py`.
+- **C4 remnant ("Complete recommended self-hosted free stack" heading)** — Resolved; renamed to `"Recommended stack and licence assumptions"` in `solution-architecture-tooling.md`.
 
 ## Outstanding — needs further work
 
@@ -39,28 +52,22 @@ Grouped by theme rather than by original finding ID, since several open items ar
 
 ### 1. Documentation structure and traceability
 
-- **No control-ID taxonomy or traceability matrix exists** (originally M1). `package-intake-architecture.md` still mixes principles, examples, and requirements in prose rather than stable control IDs (`INTAKE-*`, `FETCH-*`, etc.) with MUST/SHOULD/MAY language mapped to threat/owner/evidence/test. This was evaluated and explicitly deferred — see [ADR-0010](adr/0010-control-id-taxonomy-and-traceability-matrix.md) (`Proposed`), which records the reasoning (large authoring effort, only worth it if the document needs to serve an external audit function) rather than silently dropping the recommendation.
-- **No non-functional requirements section exists** (originally M4). Expected artifact volume, peak concurrency, largest model/firmware size, scan/approval SLA, data residency, retention, availability target, GPU/test-hardware needs, and external-service-outage behaviour are not recorded anywhere in either main document. [ADR-0011](adr/0011-backup-rpo-rto-targets.md) covers backup RPO/RTO specifically (one sub-piece of this), and the POC documents size for a demo environment, but the production-scale NFRs this finding asked for don't exist yet. Nothing currently tracks this as a decision or a to-do beyond this entry — it needs either a new ADR or a dedicated section, not further deferral by omission.
-- **The "Prompt to recreate this document" section was never moved or removed** (part of M5). It's still present verbatim at the bottom of `package-intake-architecture.md`. The original recommendation was to move it to a contributor/development note or drop it from the controlled architecture record, on the reasoning that a reproducibility prompt reads oddly inside a document meant to carry governance authority.
-- **Hard-coded version claims in prose were never replaced with a maintained BOM** (part of M5). Tool versions (e.g. `dependencytrack/apiserver:5.6.0`, `v1.18.0` for Syft) are still embedded directly in prose and code examples throughout `solution-architecture-tooling.md` rather than referencing a separately maintained, single-source tool bill of materials. Every version bump currently means hunting through prose for every mention.
-- **"Binary recheck" was never renamed to "artifact re-evaluation"** (recommended-edit item 1 for `package-intake-architecture.md`). The document still uses "binary recheck" (9 occurrences, including the Stage 11b heading) despite Stage 11b covering packages, firmware, and models, not just binaries. Purely a terminology fix, never actioned.
+- **No control-ID taxonomy or traceability matrix exists in Domain 1** (originally M1). `package-intake-architecture.md` still mixes principles, examples, and requirements in prose rather than stable control IDs (`INTAKE-*`, `FETCH-*`, etc.), whereas `controlled-data-release-architecture.md` uses explicit `FR-DR-*` and `NFR-SEC-DR-*` IDs. Deferred via [ADR-0010](adr/0010-control-id-taxonomy-and-traceability-matrix.md) (`Proposed`).
+- **No production non-functional requirements section exists in Domain 1** (originally M4). Expected artifact volume, peak concurrency, largest model/firmware size, scan/approval SLA, data residency, retention, and availability targets are not yet recorded for production scale.
+- **The "Prompt to recreate this document" section was never moved or removed** (part of M5) at the bottom of `package-intake-architecture.md`.
+- **Hard-coded version claims in prose were never replaced with a maintained BOM** (part of M5) in `solution-architecture-tooling.md`.
+- **"Binary recheck" was never renamed to "artifact re-evaluation"** in `package-intake-architecture.md` Stage 11b.
 
 ### 2. Pipeline trust-root and workload identity hardening
 
-- **Basic-auth is still used in Nexus API examples** (remnant of H6). The `curl | sh` piping H6 specifically called out was fixed (see Resolved, below), but the broader "remove short-lived-credential violations from examples" intent wasn't fully carried through — `curl -u user:pass` still appears 3 times in `solution-architecture-tooling.md`'s Nexus tagging API examples.
-- **No workload identity (OIDC/mTLS) section exists** (recommended-edit item 9 for `solution-architecture-tooling.md`, and part of H6). Neither main document discusses short-lived workload credentials, key rotation, or trust-store administration for the pipeline's own service accounts — everything currently assumes static credentials (env vars, `.env` files) with no rotation story beyond "don't commit them."
-- **No tested tool bill of materials, compatibility matrix, or rollback procedure exists** (recommended-edit item 10 for `solution-architecture-tooling.md`, and part of H6). The pipeline-tooling-supply-chain section covers pinning and signature verification for individual tool installs, but there's no consolidated "here is the tested combination of versions, and here is how to roll back a bad upgrade" artifact.
+- **Basic-auth still appears in two Nexus tagging examples** (remnant of H6; Stage 11b search example updated to bearer token in v1.10).
+- **No production workload identity (OIDC/SPIFFE/mTLS) rotation section exists** (part of H6), though `poc/app/oidc.py` demonstrates RS256 OIDC service principals.
+- **No tested production tool bill of materials or rollback procedure exists** (part of H6).
+- **Dependency-Track container images in Stage 5a example are pinned by tag (`5.6.0`), not `@sha256:` digest** (remnant of H5).
 
-### 3. Evidence completeness and integrity
+### 3. Cosmetic/illustrative API examples
 
-- **No scheduled storage-integrity recheck exists** (remnant of H2). Stage 11b rechecks stored hashes against *external* threat intelligence (VirusTotal, MalwareBazaar, YARA) on a schedule, but nothing recomputes the actual stored bytes' hash and compares it against the original intake-time value in an append-only ledger — i.e., nothing currently catches storage-layer corruption or tampering that doesn't happen to also trip an external reputation check. This is a distinct control from the recheck logic that does exist and should be added alongside it, not folded into it.
-- **The partial-BOM evidence fields are missing one of five requested fields** (remnant of H3). Both main documents record `coverage`, `generator`, `source`, and `confidence` for partial/vendor BOMs, but not a distinct `completeness` field — a minor gap, but a specifically named one in the original recommendation.
-- **Dependency-Track container images are pinned by tag, not digest** (remnant of H5). The Stage 5a deployment example uses `dependencytrack/apiserver:5.6.0` / `dependencytrack/frontend:5.6.0` — a tag can be force-moved by the vendor (rare, but possible) in a way a digest pin (`@sha256:...`) cannot. The rest of the pipeline-tooling-supply-chain section does require digest pinning for scanner tools; this specific example wasn't brought in line with that same standard.
-
-### 4. Cosmetic/labeling cleanup
-
-- **"Complete recommended self-hosted free stack" was never renamed** (remnant of C4). The original recommendation was to rename this section to "Recommended stack and licence assumptions" and add a Free/Pro/Premium/commercial bill of materials. The Licensing and edition decision matrix section added elsewhere in `solution-architecture-tooling.md` covers the licensing bill-of-materials intent, but the specific section this finding pointed at still carries its original, licence-blind title.
-- **Nexus metadata examples remain illustrative rather than Swagger-generated** (remnant of C5). The examples are now explicitly captioned "illustrative — validate against the deployed instance's Swagger spec before implementing" rather than presented as ready-to-use, which resolves the misleading-confidence problem the finding raised. They were not literally regenerated from a live Nexus Swagger specification, which isn't fully achievable in a documentation-only repository without a running Nexus instance to generate against — flagged here so that constraint is explicit rather than silently accepted.
+- **Nexus metadata examples remain captioned illustrative rather than Swagger-generated** (remnant of C5).
 
 ### 5. A deliberate decision that went against this review's original recommendation
 

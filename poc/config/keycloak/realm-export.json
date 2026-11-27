@@ -1,0 +1,38 @@
+{
+  "realm": "package-intake-poc",
+  "enabled": true,
+  "roles": {
+    "realm": [
+      { "name": "requestor", "description": "Submit requests and consume approved artifacts" },
+      { "name": "source_owner", "description": "Approve operational data collection from protected sources" },
+      { "name": "approver", "description": "Approve fetch, promotion, or final data release for other users" },
+      { "name": "security_analyst", "description": "Review findings, dispose inconclusive scans, suspend/recall" },
+      { "name": "platform_admin", "description": "Operate and reset POC infrastructure (no business approval rights)" },
+      { "name": "auditor", "description": "Read-only access to workflow, evidence, and audit logs" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "package-intake-portal",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["http://localhost:8080/*", "http://portal.poc.local/*"]
+    },
+    {
+      "clientId": "package-intake-worker",
+      "enabled": true,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false
+    }
+  ],
+  "users": [
+    { "username": "requester1", "enabled": true, "realmRoles": ["requestor"] },
+    { "username": "sourceowner1", "enabled": true, "realmRoles": ["source_owner"] },
+    { "username": "approver1", "enabled": true, "realmRoles": ["approver"] },
+    { "username": "analyst1", "enabled": true, "realmRoles": ["security_analyst"] },
+    { "username": "admin1", "enabled": true, "realmRoles": ["platform_admin"] },
+    { "username": "auditor1", "enabled": true, "realmRoles": ["auditor"] }
+  ]
+}
