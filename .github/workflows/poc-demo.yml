@@ -38,19 +38,18 @@ jobs:
           cache: "pip"
           cache-dependency-path: poc/requirements.txt
 
-      - name: Install open-source security scanners (ClamAV, YARA, libmagic)
+      - name: Install open-source security scanners (ClamAV, YARA, Gitleaks, libmagic)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clamav yara file
-          clamscan --version
-          yara --version
-          file --version | head -n 1
+          chmod +x poc/scripts/*.sh
+          ./poc/scripts/install-scanners.sh
 
-      - name: Install POC Python dependencies
+      - name: Install POC Python dependencies & Microsoft Presidio NLP model
         working-directory: poc
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          python3 -m spacy download en_core_web_sm
 
-      - name: Run 32-criterion acceptance test suite (Domain 1 & Domain 2)
+      - name: Run acceptance test suite (Domain 1, Domain 2, Gitleaks & Presidio NLP)
         working-directory: poc
         run: PYTHONPATH=. pytest -v tests/test_poc_acceptance.py
 
@@ -60,6 +59,10 @@ jobs:
           DEMO_EXPORT_DIR: ${{ runner.temp }}/quarantine-demo-export
           DEMO_RUN_RECALL: ${{ inputs.simulate_compromise_recall != false }}
         run: python3 scripts/run-github-demo-report.py
+
+      - name: Verify containerized SeaweedFS (S3 Object Lock WORM) + SFTPGo (MFT Broker)
+        working-directory: poc
+        run: python3 scripts/test-mft-objectlock.py
 
       - name: Upload verifiable evidence bundles & shared audit ledger
         uses: actions/upload-artifact@v4

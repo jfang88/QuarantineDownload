@@ -109,6 +109,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         s3_region=settings.s3_region,
         s3_access_key=settings.s3_access_key,
         s3_secret_key=settings.s3_secret_key,
+        s3_object_lock_enabled=settings.s3_object_lock_enabled,
     )
     oidc = OIDCProvider(
         issuer=settings.oidc_issuer,
@@ -143,7 +144,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="QuarantineDownload — Dual-Plane Controlled File Movement POC",
-        version="1.0.0",
+        version="1.1.0",
         description="Open-source reference MVP for Controlled Artifact Ingress (Domain 1) & Operational-Data Release (Domain 2)",
     )
     app.state.settings = settings
@@ -166,14 +167,28 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     @app.get("/health")
     def health() -> dict[str, Any]:
+        from .scanners import get_dlp_tooling_status
+
         clam_v = subprocess.run(["clamscan", "--version"], capture_output=True, text=True).stdout.strip()
         yara_v = subprocess.run(["yara", "--version"], capture_output=True, text=True).stdout.strip()
+        dlp_tools = get_dlp_tooling_status(
+            gitleaks_enabled=settings.gitleaks_enabled,
+            presidio_enabled=settings.presidio_enabled,
+            presidio_analyzer_url=settings.presidio_analyzer_url,
+        )
         return {
             "status": "ok",
             "poc_mode": settings.poc_mode,
             "storage_backend": settings.storage_backend,
+            "s3_object_lock_enabled": settings.s3_object_lock_enabled,
+            "mft_broker": "sftpgo" if settings.sftpgo_url else "builtin-inert-staging",
             "database_driver": settings.database_url.split(":", 1)[0],
-            "scanners": {"clamav": clam_v, "yara": f"YARA {yara_v}"},
+            "scanners": {
+                "clamav": clam_v,
+                "yara": f"YARA {yara_v}",
+                "gitleaks": dlp_tools["gitleaks"],
+                "presidio": dlp_tools["presidio"],
+            },
             "simulation": _read_sim(),
         }
 

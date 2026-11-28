@@ -38,6 +38,32 @@ class Settings:
     s3_secret_key: str = field(
         default_factory=lambda: os.getenv("OBJECT_STORE_SECRET_KEY", "poc-local-secret")
     )
+    s3_object_lock_enabled: bool = field(
+        default_factory=lambda: os.getenv("S3_OBJECT_LOCK_ENABLED", "false").lower() == "true"
+    )
+    sftpgo_url: str = field(default_factory=lambda: os.getenv("SFTPGO_URL", ""))
+    sftpgo_sftp_host: str = field(default_factory=lambda: os.getenv("SFTPGO_SFTP_HOST", "sftpgo:2022"))
+    sftpgo_admin_user: str = field(
+        default_factory=lambda: os.getenv("SFTPGO_ADMIN_USER", "sftpgo-admin")
+    )
+    sftpgo_admin_password: str = field(
+        default_factory=lambda: os.getenv("SFTPGO_ADMIN_PASSWORD", "sftpgo-poc-secret")
+    )
+    sftpgo_profile_password: str = field(
+        default_factory=lambda: os.getenv("SFTPGO_PROFILE_PASSWORD", "poc-mft-profile-secret")
+    )
+    presidio_enabled: bool = field(
+        default_factory=lambda: os.getenv("PRESIDIO_ENABLED", "true").lower() == "true"
+    )
+    presidio_analyzer_url: str = field(
+        default_factory=lambda: os.getenv("PRESIDIO_ANALYZER_URL", "")
+    )
+    presidio_anonymizer_url: str = field(
+        default_factory=lambda: os.getenv("PRESIDIO_ANONYMIZER_URL", "")
+    )
+    gitleaks_enabled: bool = field(
+        default_factory=lambda: os.getenv("GITLEAKS_ENABLED", "true").lower() == "true"
+    )
     mock_endpoints_url: str = field(
         default_factory=lambda: os.getenv("MOCK_ENDPOINTS_URL", "http://127.0.0.1:8081")
     )

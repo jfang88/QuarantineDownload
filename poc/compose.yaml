@@ -1,12 +1,13 @@
 # Controlled Cross-Boundary File Movement — Open-Source POC Compose Stack
 # Profiles:
-#   - core (default low-RAM stack: ~600 MB total RAM! Uses Postgres + Garage S3 + Portal/Workers + Mock Endpoints)
+#   - core           (low-RAM stack: Postgres + Garage S3 + Portal/Scanners + Mock Endpoints)
+#   - dlp-mft        (adds SeaweedFS S3 Object Lock WORM + SFTPGo MFT broker + isolated Microsoft Presidio DLP containers)
 #   - enterprise-idp (adds Keycloak 26 with JVM cap for full OIDC federation testing)
 
 services:
   postgres:
     image: postgres:17-alpine
-    profiles: ["core", "enterprise-idp"]
+    profiles: ["core", "dlp-mft", "enterprise-idp"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-quarantine_poc}
       POSTGRES_USER: ${POSTGRES_USER:-poc_app}
@@ -30,9 +31,54 @@ services:
     networks:
       - control
 
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    profiles: ["dlp-mft"]
+    command:
+      - "server"
+      - "-ip.bind=0.0.0.0"
+      - "-volume.max=30"
+      - "-s3"
+      - "-s3.port=8333"
+      - "-s3.config=/etc/seaweedfs/s3.json"
+      - "-dir=/data"
+    volumes:
+      - ./config/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - seaweeddata:/data
+    networks:
+      - control
+
+  sftpgo:
+    image: drakkan/sftpgo:v2.6
+    profiles: ["dlp-mft"]
+    environment:
+      SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN: "1"
+      SFTPGO_DEFAULT_ADMIN_USERNAME: ${SFTPGO_ADMIN_USER:-sftpgo-admin}
+      SFTPGO_DEFAULT_ADMIN_PASSWORD: ${SFTPGO_ADMIN_PASSWORD:-sftpgo-poc-secret}
+    ports:
+      - "${SFTPGO_HTTP_PORT:-8090}:8080"
+      - "${SFTPGO_SFTP_PORT:-2022}:2022"
+    volumes:
+      - sftpgodata:/srv/sftpgo
+    networks:
+      - front
+      - transfer
+
+  presidio-analyzer:
+    image: mcr.microsoft.com/presidio-analyzer:latest
+    profiles: ["dlp-mft"]
+    networks:
+      - control
+
+  presidio-anonymizer:
+    image: mcr.microsoft.com/presidio-anonymizer:latest
+    profiles: ["dlp-mft"]
+    networks:
+      - control
+
   mock-endpoints:
     build: .
-    profiles: ["core", "enterprise-idp"]
+    profiles: ["core", "dlp-mft", "enterprise-idp"]
     command: ["uvicorn", "app.mock_endpoints:mock_app", "--host", "0.0.0.0", "--port", "8081"]
     volumes:
       - mockfixtures:/srv/poc/data/fixtures
@@ -47,14 +93,22 @@ services:
 
   portal:
     build: .
-    profiles: ["core", "enterprise-idp"]
+    profiles: ["core", "dlp-mft", "enterprise-idp"]
     ports:
       - "${POC_PORT:-8080}:8080"
     environment:
       POC_MODE: compose
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-poc_app}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-quarantine_poc}
       STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
-      S3_ENDPOINT_URL: http://garage:3900
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://garage:3900}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_OBJECT_LOCK_ENABLED: ${S3_OBJECT_LOCK_ENABLED:-false}
+      SFTPGO_URL: ${SFTPGO_URL:-}
+      SFTPGO_SFTP_HOST: ${SFTPGO_SFTP_HOST:-sftpgo:2022}
+      SFTPGO_ADMIN_USER: ${SFTPGO_ADMIN_USER:-sftpgo-admin}
+      SFTPGO_ADMIN_PASSWORD: ${SFTPGO_ADMIN_PASSWORD:-sftpgo-poc-secret}
+      PRESIDIO_ANALYZER_URL: ${PRESIDIO_ANALYZER_URL:-}
+      PRESIDIO_ANONYMIZER_URL: ${PRESIDIO_ANONYMIZER_URL:-}
       MOCK_ENDPOINTS_URL: http://mock-endpoints:8081
       DEMO_COOLING_SECONDS: ${DEMO_COOLING_SECONDS:-15}
       ALLOW_EXTERNAL_FETCH: "false"
@@ -100,5 +154,7 @@ networks:
 volumes:
   pgdata:
   garagedata:
+  seaweeddata:
+  sftpgodata:
   pocdata:
   mockfixtures:

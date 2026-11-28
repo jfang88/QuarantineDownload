@@ -24,6 +24,7 @@ from .db import (
     utcnow_iso,
 )
 from .ingress_service import ArtifactIngressService
+from .mft_sftpgo import SFTPGoBroker
 from .oidc import Principal
 from .scanners import (
     detect_mime_type,
@@ -52,6 +53,17 @@ class DataReleaseService:
         self.store = store
         self.ingress_service = ingress_service
         self._mock_client = mock_client
+        self.sftpgo_broker = (
+            SFTPGoBroker(
+                base_url=settings.sftpgo_url,
+                admin_user=settings.sftpgo_admin_user,
+                admin_password=settings.sftpgo_admin_password,
+                profile_password=settings.sftpgo_profile_password,
+                sftp_host=settings.sftpgo_sftp_host,
+            )
+            if settings.sftpgo_url
+            else None
+        )
 
     def _http_client(self) -> tuple[httpx.Client, bool]:
         if self._mock_client is not None:
@@ -307,7 +319,14 @@ class DataReleaseService:
                 )
             )
 
+            hold_enforcement = None
             if req.preservation_hold_requested:
+                hold_enforcement = self.store.set_object_legal_hold(
+                    self.settings.release_quarantine_bucket,
+                    q_key,
+                    enabled=True,
+                    version_id=stored.version_id,
+                )
                 s.add(
                     RelPreservationEvent(
                         id=f"HOLD-{uuid.uuid4().hex[:12]}",
@@ -340,6 +359,7 @@ class DataReleaseService:
                     "release_object_id": obj_id,
                     "sha256": stored.sha256,
                     "preservation_hold": req.preservation_hold_requested,
+                    "object_lock": hold_enforcement,
                 },
             )
             s.commit()
@@ -347,7 +367,7 @@ class DataReleaseService:
         return self.inspect_candidate(request_id)
 
     def inspect_candidate(self, request_id: str) -> dict[str, Any]:
-        """No-egress `svc-inspector` runs ClamAV + offline DLP/secrets rules, masking all findings."""
+        """No-egress `svc-inspector` runs ClamAV + Gitleaks + Microsoft Presidio + policy rules, masking all findings."""
         with self.db.session() as s:
             req = s.query(RelRequest).filter(RelRequest.id == request_id).first()
             if not req or not req.current_candidate_id:
@@ -402,8 +422,15 @@ class DataReleaseService:
                 s.commit()
                 return self.get_request_detail(request_id)
 
-            # 2. DLP, Secrets & Archive Inspectability check
-            dlp_state, findings = scan_dlp_and_secrets(raw_bytes, filename, policy)
+            # 2. DLP, Secrets (Gitleaks + Presidio NLP + Policy) & Archive Inspectability check
+            dlp_state, findings = scan_dlp_and_secrets(
+                raw_bytes,
+                filename,
+                policy,
+                gitleaks_enabled=self.settings.gitleaks_enabled,
+                presidio_enabled=self.settings.presidio_enabled,
+                presidio_analyzer_url=self.settings.presidio_analyzer_url,
+            )
             for f in findings:
                 s.add(
                     RelFinding(
@@ -463,11 +490,19 @@ class DataReleaseService:
                 raise HTTPException(status_code=409, detail=f"Cannot redact candidate in state '{req.state}'")
 
             orig_bytes = self.store.get_bytes(parent_obj.bucket, parent_obj.object_store_key)
-            redacted_bytes, applied = redact_sensitive_bytes(orig_bytes, self.settings.release_policy())
+            orig_name = Path(parent_obj.object_store_key).name
+            redacted_bytes, applied = redact_sensitive_bytes(
+                orig_bytes,
+                self.settings.release_policy(),
+                filename=orig_name,
+                gitleaks_enabled=self.settings.gitleaks_enabled,
+                presidio_enabled=self.settings.presidio_enabled,
+                presidio_analyzer_url=self.settings.presidio_analyzer_url,
+                presidio_anonymizer_url=self.settings.presidio_anonymizer_url,
+            )
             mime, _ = detect_mime_type(redacted_bytes)
 
             new_obj_id = f"ROBJ-{uuid.uuid4().hex[:12]}"
-            orig_name = Path(parent_obj.object_store_key).name
             red_key = f"{req.id}/redacted/{new_obj_id}-{orig_name}"
             stored = self.store.put_bytes(
                 self.settings.release_quarantine_bucket,
@@ -752,30 +787,48 @@ class DataReleaseService:
                 )
 
             payload = self.store.get_bytes(cand.bucket, cand.object_store_key)
-            endpoint_path = profiles[target_dest]["endpoint_path"]
-            client, should_close = self._http_client()
-            try:
-                resp = client.post(
-                    endpoint_path,
-                    content=payload,
-                    headers={
-                        "X-Service-Identity": "urn:oidc:svc:transfer",
-                        "X-Case-Reference": req.external_case_reference,
-                        "X-Filename": Path(cand.object_store_key).name,
-                        "X-Expected-Sha256": approval.approved_sha256,
-                    },
-                )
-            finally:
-                if should_close:
-                    client.close()
+            cand_filename = Path(cand.object_store_key).name
 
-            if resp.status_code != 200:
-                req.state = "TRANSFER_FAILED"
-                req.updated_at = utcnow_iso()
-                s.commit()
-                raise HTTPException(status_code=502, detail=f"Destination transfer failed: {resp.text}")
+            if self.sftpgo_broker is not None:
+                try:
+                    receipt = self.sftpgo_broker.deliver_release_object(
+                        destination_profile_id=target_dest,
+                        case_reference=req.external_case_reference,
+                        filename=cand_filename,
+                        payload=payload,
+                        expected_sha256=approval.approved_sha256,
+                    )
+                except Exception as exc:
+                    req.state = "TRANSFER_FAILED"
+                    req.updated_at = utcnow_iso()
+                    s.commit()
+                    raise HTTPException(status_code=502, detail=f"SFTPGo MFT transfer failed: {exc}") from exc
+            else:
+                endpoint_path = profiles[target_dest]["endpoint_path"]
+                client, should_close = self._http_client()
+                try:
+                    resp = client.post(
+                        endpoint_path,
+                        content=payload,
+                        headers={
+                            "X-Service-Identity": "urn:oidc:svc:transfer",
+                            "X-Case-Reference": req.external_case_reference,
+                            "X-Filename": cand_filename,
+                            "X-Expected-Sha256": approval.approved_sha256,
+                        },
+                    )
+                finally:
+                    if should_close:
+                        client.close()
 
-            receipt = resp.json()
+                if resp.status_code != 200:
+                    req.state = "TRANSFER_FAILED"
+                    req.updated_at = utcnow_iso()
+                    s.commit()
+                    raise HTTPException(status_code=502, detail=f"Destination transfer failed: {resp.text}")
+
+                receipt = resp.json()
+
             s.add(
                 RelTransferEvent(
                     id=f"XFER-{uuid.uuid4().hex[:12]}",
@@ -824,6 +877,12 @@ class DataReleaseService:
                 raise HTTPException(status_code=404, detail="Release object not found")
             req = s.query(RelRequest).filter(RelRequest.id == obj.request_id).first()
 
+            lock_result = self.store.set_object_legal_hold(
+                obj.bucket,
+                obj.object_store_key,
+                enabled=hold,
+                version_id=obj.version_id,
+            )
             obj.preservation_hold = hold
             obj.hold_reference = reason_reference if hold else None
             action_name = "hold" if hold else "release_hold"
@@ -851,7 +910,7 @@ class DataReleaseService:
                 actor_username=actor.username,
                 actor_roles=actor.roles,
                 reason=f"{action_name} on {obj.id}: {reason_reference}",
-                details={"release_object_id": obj.id, "preservation_hold": hold},
+                details={"release_object_id": obj.id, "preservation_hold": hold, "object_lock": lock_result},
             )
             s.commit()
             return self.get_request_detail(obj.request_id)
@@ -875,7 +934,7 @@ class DataReleaseService:
                 if obj.preservation_hold:
                     held_ids.append(obj.id)
                     continue
-                self.store.delete_object(obj.bucket, obj.object_store_key)
+                self.store.delete_object(obj.bucket, obj.object_store_key, version_id=obj.version_id)
                 obj.purged = True
                 obj.purged_at = utcnow_iso()
                 purged_ids.append(obj.id)

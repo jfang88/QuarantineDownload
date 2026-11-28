@@ -1,17 +1,14 @@
 FROM python:3.12-slim-bookworm
 
-RUN apt-get update -qq && \
-    apt-get install -y -qq --no-install-recommends \
-      clamav \
-      yara \
-      file \
-      curl \
-      ca-certificates && \
+WORKDIR /srv/poc
+COPY scripts/install-scanners.sh /srv/poc/scripts/install-scanners.sh
+RUN chmod +x /srv/poc/scripts/install-scanners.sh && \
+    /srv/poc/scripts/install-scanners.sh && \
     rm -rf /var/lib/apt/lists/*
 
-WORKDIR /srv/poc
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && \
+    python3 -m spacy download en_core_web_sm
 
 COPY . .
 

@@ -524,3 +524,79 @@ def test_browser_file_upload_domain1_and_domain2(env):
     assert "[REDACTED:EMAIL]" in preview_text
     assert "[REDACTED:TOKEN]" in preview_text
 
+
+def test_real_gitleaks_and_presidio_nlp_redaction(env):
+    """Verifies real Gitleaks CLI secret rules + Microsoft Presidio NLP PII detection, masking, and redaction."""
+    client, auth, _, _, _ = env
+
+    health = client.get("/health").json()
+    assert "gitleaks" in health["scanners"]["gitleaks"].lower()
+    assert "presidio" in health["scanners"]["presidio"].lower()
+
+    # Construct synthetic test GitHub PAT at runtime so static push-protection scanners never flag test source
+    runtime_gh_pat = "ghp_" + ("A1b2C3d4E5f6" * 3)
+    realistic_incident_note = (
+        "Incident Escalation Summary:\n"
+        "Customer John Smith (SSN 234-56-7890) reported timeout from IP 198.51.100.42.\n"
+        "Callback phone: (415) 555-0199 | Contact email: john.smith@acme-corp.org\n"
+        f"Leaked CI token found in env dump: GITHUB_TOKEN={runtime_gh_pat}\n"
+    ).encode("utf-8")
+
+    up = client.post(
+        "/release/requests/upload",
+        files={"file": ("escalation-pii-secrets.txt", realistic_incident_note, "text/plain")},
+        data={
+            "destination_profile_id": "vendor-a-support",
+            "external_case_reference": "CASE-PRESIDIO-GITLEAKS-01",
+            "business_purpose": "Verify real Gitleaks + Microsoft Presidio NLP PII inspection & redaction",
+            "preservation_hold": "false",
+        },
+        headers=auth("requester1"),
+    )
+    assert up.status_code == 201, up.text
+    rel_id = up.json()["id"]
+
+    inspected = client.post(
+        f"/release/requests/{rel_id}/approve-collect",
+        json={"reason": "Authorize collection into release quarantine"},
+        headers=auth("sourceowner1"),
+    ).json()
+    assert inspected["state"] == "REDACTION_REQUIRED"
+
+    scanners_triggered = {f["scanner"] for f in inspected["findings"]}
+    finding_types = {f["finding_type"] for f in inspected["findings"]}
+    assert "gitleaks" in scanners_triggered
+    assert "presidio_dlp" in scanners_triggered
+    assert any(ft.startswith("GITLEAKS_") for ft in finding_types)
+    assert {"PII_PERSON", "PII_US_SSN", "PII_PHONE_NUMBER", "PII_EMAIL_ADDRESS", "PII_IP_ADDRESS"}.issubset(
+        finding_types
+    )
+
+    # NFR-SEC-DR-028: Ensure zero raw secrets or raw PII leaked into findings JSON
+    raw_findings_str = json.dumps(inspected["findings"])
+    for raw_sensitive in (runtime_gh_pat, "234-56-7890", "John Smith", "(415) 555-0199", "198.51.100.42"):
+        assert raw_sensitive not in raw_findings_str
+
+    # Redact via Policy + Gitleaks + Presidio Anonymizer -> re-inspection must pass as READY_FOR_RELEASE
+    redacted = client.post(f"/release/requests/{rel_id}/redact", headers=auth("analyst1")).json()
+    assert redacted["state"] == "READY_FOR_RELEASE", json.dumps(redacted["findings"], indent=2)
+
+    red_id = redacted["current_candidate_id"]
+    preview_text = client.get(f"/release/objects/{red_id}/preview", headers=auth("requester1")).json()["preview_text"]
+    for raw_sensitive in (
+        runtime_gh_pat,
+        "234-56-7890",
+        "John Smith",
+        "(415) 555-0199",
+        "john.smith@acme-corp.org",
+        "198.51.100.42",
+    ):
+        assert raw_sensitive not in preview_text
+
+    assert "[REDACTED:PERSON]" in preview_text
+    assert "[REDACTED:US_SSN]" in preview_text
+    assert "[REDACTED:PHONE_NUMBER]" in preview_text
+    assert "[REDACTED:EMAIL_ADDRESS]" in preview_text
+    assert "[REDACTED:IP_ADDRESS]" in preview_text
+    assert "[REDACTED:GITLEAKS_" in preview_text
+

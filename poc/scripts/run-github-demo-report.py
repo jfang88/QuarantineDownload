@@ -161,6 +161,31 @@ def main() -> None:
         f"| `{r_hold['id']}` | `incident-evidence.log` (Legal Hold) | `{p_hold['status']}` | `{c_hold['objects'][0]['sha256'][:16]}` | Active hold blocked deletion of `{p_hold['held_objects'][0]}` while purging `{len(p_hold['purged_objects'])}` derivative copy |"
     )
 
+    # Scenario J: Real Gitleaks + Microsoft Presidio NLP PII upload & redaction
+    runtime_pat = "ghp_" + ("K1l2M3n4O5p6" * 3)
+    nlp_payload = (
+        "Customer John Smith (SSN 234-56-7890, phone (415) 555-0199) from IP 198.51.100.42\n"
+        f"Leaked CI credential: GITHUB_TOKEN={runtime_pat}\n"
+    ).encode("utf-8")
+    r_nlp = client.post(
+        "/release/requests/upload",
+        files={"file": ("nlp-pii-escalation.txt", nlp_payload, "text/plain")},
+        data={
+            "destination_profile_id": "vendor-a-support",
+            "external_case_reference": "CASE-NLP-DLP",
+            "business_purpose": "Verify real Gitleaks + Microsoft Presidio NLP PII redaction",
+            "preservation_hold": "false",
+        },
+        headers=tok("requester1"),
+    ).json()
+    c_nlp = client.post(f"/release/requests/{r_nlp['id']}/approve-collect", json={"reason": "Inspect NLP PII"}, headers=tok("sourceowner1")).json()
+    red_nlp = client.post(f"/release/requests/{r_nlp['id']}/redact", headers=tok("analyst1")).json()
+    nlp_orig_sha = c_nlp["objects"][0]["sha256"][:16]
+    nlp_red_sha = next(o for o in red_nlp["objects"] if o["id"] == red_nlp["current_candidate_id"])["sha256"][:16]
+    d2_rows.append(
+        f"| `{r_nlp['id']}` | Browser Upload (`Gitleaks` + `Presidio NLP`) | `{red_nlp['state']}` | `{nlp_orig_sha}` -> `{nlp_red_sha}` | `{len(c_nlp['findings'])}` real secret/NLP PII findings (`PERSON`, `US_SSN`, `PHONE_NUMBER`, `IP_ADDRESS`, `GITLEAKS_GITHUB_PAT`) masked & anonymized |"
+    )
+
     # Save full audit trail export
     all_audits = client.get("/audit?limit=500", headers=tok("auditor1")).json()
     (export_root / "shared-audit-ledger.json").write_text(json.dumps(all_audits, indent=2))
@@ -169,7 +194,7 @@ def main() -> None:
         [
             "## QuarantineDownload — Automated Dual-Plane POC Demo Report",
             "",
-            f"- **Scanners Active:** `{health['scanners']['clamav']}` · `{health['scanners']['yara']}`",
+            f"- **Scanners Active:** `{health['scanners']['clamav']}` · `{health['scanners']['yara']}` · `{health['scanners']['gitleaks']}` · `{health['scanners']['presidio']}`",
             f"- **Total Append-Only Audit Events Recorded:** `{len(all_audits)}` (including `DENIED` SoD self-approval & destination-substitution attempts)",
             "",
             "### Domain 1: Controlled Software & Artifact Ingress (`pkg_*`)",

@@ -23,7 +23,7 @@ class StoredObjectMeta:
 
 
 class ObjectStore:
-    """Isolated multi-bucket store supporting S3 (Garage/SeaweedFS) or local content-versioned buckets."""
+    """Isolated multi-bucket store supporting S3 (SeaweedFS Object Lock WORM / Garage) or local versioned buckets."""
 
     def __init__(
         self,
@@ -34,10 +34,12 @@ class ObjectStore:
         s3_region: str = "garage",
         s3_access_key: str = "",
         s3_secret_key: str = "",
+        s3_object_lock_enabled: bool = False,
     ) -> None:
         self.backend = backend
         self.root_dir = root_dir / "buckets"
         self.buckets = set(buckets)
+        self.s3_object_lock_enabled = s3_object_lock_enabled
         self._s3 = None
 
         if backend == "s3":
@@ -52,7 +54,16 @@ class ObjectStore:
             existing = {b["Name"] for b in self._s3.list_buckets().get("Buckets", [])}
             for b in self.buckets:
                 if b not in existing:
-                    self._s3.create_bucket(Bucket=b)
+                    created = False
+                    if self.s3_object_lock_enabled:
+                        try:
+                            self._s3.create_bucket(Bucket=b, ObjectLockEnabledForBucket=True)
+                            created = True
+                        except Exception as exc:
+                            if "BucketAlready" in str(exc):
+                                created = True
+                    if not created:
+                        self._s3.create_bucket(Bucket=b)
         else:
             for b in self.buckets:
                 (self.root_dir / b / "objects").mkdir(parents=True, exist_ok=True)
@@ -68,6 +79,10 @@ class ObjectStore:
         if not parts or any(p in (".", "..") for p in parts):
             raise ValueError(f"Unsafe object key rejected: {key}")
         return "/".join(parts)
+
+    @staticmethod
+    def _is_real_s3_version(version_id: str | None) -> bool:
+        return bool(version_id and not version_id.startswith("v-"))
 
     def put_bytes(
         self,
@@ -89,7 +104,8 @@ class ObjectStore:
                 Body=data,
                 Metadata={"sha256": sha256, **(metadata or {})},
             )
-            version_id = str(resp.get("VersionId") or version_id)
+            if resp.get("VersionId"):
+                version_id = str(resp["VersionId"])
         else:
             obj_path = self.root_dir / bucket / "objects" / safe_key
             meta_path = self.root_dir / bucket / "meta" / f"{safe_key}.json"
@@ -103,6 +119,7 @@ class ObjectStore:
                 "sha256": sha256,
                 "size_bytes": len(data),
                 "stored_at": now,
+                "legal_hold": "OFF",
                 "metadata": metadata or {},
             }
             meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
@@ -115,6 +132,70 @@ class ObjectStore:
             size_bytes=len(data),
             stored_at=now,
         )
+
+    def set_object_legal_hold(
+        self,
+        bucket: str,
+        key: str,
+        enabled: bool,
+        version_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Enforce S3 Object Lock WORM LegalHold (`ON`/`OFF`) on SeaweedFS S3 or local metadata."""
+        self._check_bucket(bucket)
+        safe_key = self._safe_rel_key(key)
+        target_status = "ON" if enabled else "OFF"
+
+        if self.backend == "s3" and self._s3 is not None and self.s3_object_lock_enabled:
+            kwargs: dict[str, Any] = {
+                "Bucket": bucket,
+                "Key": safe_key,
+                "LegalHold": {"Status": target_status},
+            }
+            if self._is_real_s3_version(version_id):
+                kwargs["VersionId"] = version_id
+            try:
+                self._s3.put_object_legal_hold(**kwargs)
+                return {
+                    "enforced_by": "s3_object_lock",
+                    "legal_hold": target_status,
+                    "version_id": version_id,
+                }
+            except Exception as exc:
+                return {
+                    "enforced_by": "db_policy_fallback",
+                    "legal_hold": target_status,
+                    "note": str(exc),
+                }
+
+        if self.backend == "local":
+            meta_path = self.root_dir / bucket / "meta" / f"{safe_key}.json"
+            if meta_path.exists():
+                meta_payload = json.loads(meta_path.read_text(encoding="utf-8"))
+                meta_payload["legal_hold"] = target_status
+                meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+        return {"enforced_by": "application_policy", "legal_hold": target_status}
+
+    def get_object_legal_hold(
+        self,
+        bucket: str,
+        key: str,
+        version_id: str | None = None,
+    ) -> str:
+        self._check_bucket(bucket)
+        safe_key = self._safe_rel_key(key)
+        if self.backend == "s3" and self._s3 is not None and self.s3_object_lock_enabled:
+            kwargs: dict[str, Any] = {"Bucket": bucket, "Key": safe_key}
+            if self._is_real_s3_version(version_id):
+                kwargs["VersionId"] = version_id
+            try:
+                res = self._s3.get_object_legal_hold(**kwargs)
+                return str(res.get("LegalHold", {}).get("Status", "OFF"))
+            except Exception:
+                return "OFF"
+        meta_path = self.root_dir / bucket / "meta" / f"{safe_key}.json"
+        if meta_path.exists():
+            return str(json.loads(meta_path.read_text(encoding="utf-8")).get("legal_hold", "OFF"))
+        return "OFF"
 
     def get_bytes(self, bucket: str, key: str) -> bytes:
         self._check_bucket(bucket)
@@ -166,11 +247,14 @@ class ObjectStore:
             metadata={"promoted_from": f"{src_bucket}/{src_key}", "verified_sha256": actual_hash},
         )
 
-    def delete_object(self, bucket: str, key: str) -> bool:
+    def delete_object(self, bucket: str, key: str, version_id: str | None = None) -> bool:
         self._check_bucket(bucket)
         safe_key = self._safe_rel_key(key)
         if self.backend == "s3" and self._s3 is not None:
-            self._s3.delete_object(Bucket=bucket, Key=safe_key)
+            kwargs: dict[str, Any] = {"Bucket": bucket, "Key": safe_key}
+            if self.s3_object_lock_enabled and self._is_real_s3_version(version_id):
+                kwargs["VersionId"] = version_id
+            self._s3.delete_object(**kwargs)
             return True
         obj_path = self.root_dir / bucket / "objects" / safe_key
         meta_path = self.root_dir / bucket / "meta" / f"{safe_key}.json"

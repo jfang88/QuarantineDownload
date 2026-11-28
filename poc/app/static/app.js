@@ -94,8 +94,11 @@
   async function loadHealth() {
     const h = await api("/health");
     state.simulation = h.simulation || {};
+    const storeTag = h.s3_object_lock_enabled ? `${h.storage_backend}+WORM` : h.storage_backend;
+    const gl = h.scanners.gitleaks || "gitleaks";
+    const pr = (h.scanners.presidio || "Presidio").split(" (")[0];
     el("runtime-health-bar").textContent =
-      `Mode: ${h.poc_mode} | DB: ${h.database_driver} | Store: ${h.storage_backend} | ${h.scanners.clamav.split("/")[0]} | ${h.scanners.yara}`;
+      `Mode: ${h.poc_mode} | Store: ${storeTag} | MFT: ${h.mft_broker || "inert"} | ${h.scanners.clamav.split("/")[0]} | ${h.scanners.yara} | ${gl} | ${pr}`;
   }
 
   function wireDropzone(dropzoneId, inputId, chipId, onFileSelected) {

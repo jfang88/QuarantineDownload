@@ -27,25 +27,27 @@ This directory contains a runnable, open-source Proof of Concept (MVP) implement
 
 2. **Domain 2 — Controlled Operational-Data Release (`rel_*` bounded schema):**
    - Two-stage distinct approvals (`APPROVED_TO_COLLECT` ≠ `APPROVED_FOR_RELEASE`).
-   - Scoped read-only collection (`svc-collector`) into `release-quarantine`.
-   - No-egress offline secrets/DLP inspection (`svc-inspector`) that **masks all sensitive matches** (`***[MASKED]`) + records SHA-256 value fingerprints so audit logs never leak raw credentials.
-   - Non-destructive redaction (`svc-redactor`) creating a **new derivative object & SHA-256** while preserving `parent_object_id` lineage.
+   - Scoped read-only collection (`svc-collector`) into `release-quarantine` (or direct browser file upload).
+   - **Multi-Engine No-Egress DLP & Secrets Inspection (`svc-inspector`):** Combines **Gitleaks** (160+ real secret rules: GitHub PATs, PEM private keys, cloud/API tokens), **Microsoft Presidio NLP** (`presidio-analyzer` + `en_core_web_sm`: Person names, SSNs, phone numbers, credit cards, IBANs, emails, IP addresses), and deterministic organization policy rules — **masking all matches** (`***[MASKED]`) + SHA-256 value fingerprints so audit logs never leak raw credentials or PII.
+   - **Automated Non-Destructive Redaction (`svc-redactor`):** Uses **Microsoft Presidio Anonymizer** + Gitleaks + policy replacements to create a **new derivative object & SHA-256** while preserving `parent_object_id` lineage.
    - Cryptographic binding of final release approval to **exact SHA-256 + fixed destination profile** (`oa-support`, `test-lab`, `vendor-a-support`) — blocking both destination substitution and post-approval byte tampering.
-   - **Transfer ≠ Change Execution:** Mock destinations stage files with mode `0444` (`executable_bit_set: false`, `auto_executed: false`) and issue verifiable receipts.
-   - **Forensic Preservation / Legal Hold:** Blocks `svc-purge` from deleting held originals while allowing redacted derivatives to be transferred and purged independently.
+   - **Managed File Transfer (`SFTPGo` MFT Broker — `Transfer ≠ Change Execution`):** Delivers approved files to isolated destination virtual folders (`drakkan/sftpgo:v2.6`) with interactive SSH shell execution disabled, mode `0444` (`executable_bit_set: false`, `auto_executed: false`), and read-back SHA-256 receipt verification.
+   - **Forensic Preservation / WORM Legal Hold (`SeaweedFS` S3 Object Lock):** Enforces S3 `ObjectLock` `LegalHold=ON` (`chrislusf/seaweedfs:latest` v4.x) so `svc-purge` cannot delete held originals while allowing redacted derivatives to be transferred and purged independently.
    - **Vendor Return Routing:** Blocks direct trust of vendor attachments; routes ordinary support files (`.txt`) to `inbound-return` quarantine with ClamAV inspection, and routes binaries/utilities (`.bin`) to spawn a new **Domain 1 Package Intake** request linked by `correlation_id`.
 
 ---
 
-## Quickstart (Zero-Cost Local / Single-Process Mode — `< 250 MB RAM`)
+## Quickstart (Zero-Cost Local / Single-Process Mode — `< 350 MB RAM`)
 
-Prerequisites on Ubuntu/Debian: `python3` (3.11+), `clamav`, `yara`, `file`.
+Prerequisites on Ubuntu/Debian: `python3` (3.11+), `clamav`, `yara`, `gitleaks`, `file` (installed automatically via `./scripts/install-scanners.sh`).
 
 ```bash
 cd poc
+./scripts/install-scanners.sh
 pip install -r requirements.txt
+python3 -m spacy download en_core_web_sm
 
-# 1. Run the automated 32-criterion acceptance test suite
+# 1. Run the automated acceptance test suite (Domain 1 + Domain 2 + Gitleaks + Presidio NLP)
 PYTHONPATH=. python3 -m pytest -v tests/test_poc_acceptance.py
 
 # 2. Start the interactive Control Workbench on http://127.0.0.1:8080
@@ -63,22 +65,23 @@ In a second terminal, test the operational CLI scripts:
 
 ---
 
-## Multi-Container Docker Compose Mode (`~600 MB RAM`)
+## Multi-Container Docker Compose Profiles
 
-Uses **PostgreSQL 17**, **Garage S3** (replacing archived MinIO Community Edition), isolated internal networks (`control`, `fetch`, `transfer`), and optional **Keycloak 26** (`--profile enterprise-idp`):
+| Profile | Command | Components Included |
+|---|---|---|
+| **`core`** | `docker compose --profile core up --build -d` | PostgreSQL 17 + Garage S3 + Portal (ClamAV, YARA, Gitleaks, Presidio) + Mock Endpoints (`~650 MB RAM`) |
+| **`dlp-mft`** | `docker compose --profile dlp-mft up --build -d` | Adds **SeaweedFS** (S3 + WORM Object Lock `LegalHold`) + **SFTPGo v2.6** MFT Broker (WebClient/Admin on `:8090`, SFTP on `:2022`) + isolated `internal: true` **Presidio** containers |
+| **`enterprise-idp`** | `docker compose --profile enterprise-idp up --build -d` | Adds **Keycloak 26** on `:8082` with pre-imported `quarantine-poc` realm & 7 test users |
 
 ```bash
 cd poc
 cp .env.example .env
-# Edit .env to set non-default POSTGRES_PASSWORD
-docker compose --profile core up --build -d
-./scripts/healthcheck.sh
-```
+# Start full MFT + WORM Object Lock + isolated DLP stack:
+STORAGE_BACKEND=s3 S3_ENDPOINT_URL=http://seaweedfs:8333 S3_OBJECT_LOCK_ENABLED=true SFTPGO_URL=http://sftpgo:8080 \
+  docker compose --profile dlp-mft up --build -d
 
-To also start Keycloak with the pre-imported `package-intake-poc` realm on port `8082`:
-
-```bash
-docker compose --profile enterprise-idp up --build -d
+# Or run the automated SeaweedFS WORM + SFTPGo MFT container integration test directly:
+python3 scripts/test-mft-objectlock.py
 ```
 
 ---
@@ -88,7 +91,8 @@ docker compose --profile enterprise-idp up --build -d
 | Control Plane | Criteria Covered | Automated Test |
 |---|---|---|
 | **Domain 1: Artifact Ingress** | `POC-01`..`POC-14` + Direct Browser File Upload + Zip-Slip + Live Storage Hash Integrity | `tests/test_poc_acceptance.py::test_domain1_*`, `test_browser_file_upload_*` |
-| **Domain 2: Data Release** | `AC-DR-01`..`AC-DR-18` + Direct Browser File Upload & Sanitized Preview | `tests/test_poc_acceptance.py::test_domain2_*`, `test_browser_file_upload_*` |
+| **Domain 2: Data Release** | `AC-DR-01`..`AC-DR-18` + Gitleaks Secrets + Microsoft Presidio NLP PII + Browser Upload & Preview | `tests/test_poc_acceptance.py::test_domain2_*`, `test_real_gitleaks_and_presidio_nlp_redaction` |
+| **MFT & WORM Object Lock** | SeaweedFS S3 `LegalHold=ON/OFF` WORM enforcement + SFTPGo v2 isolated MFT transfer & SHA-256 read-back | `scripts/test-mft-objectlock.py` |
 
 ---
 
