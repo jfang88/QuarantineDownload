@@ -6,10 +6,10 @@
 | Field | Value |
 |---|---|
 | Document title | Solution Architecture: Tooling and Implementation Guide |
-| Version | 1.10 |
+| Version | 1.11 |
 | Status | Draft for review |
 | Owner | Security Architecture |
-| Last updated | 2026-11-27 |
+| Last updated | 2026-12-08 |
 
 ### Revision history
 
@@ -26,6 +26,7 @@
 | 1.8 | 2026-08-02 | Security Architecture | Added a References section distinguishing claims independently verified against a live source this session (Dependency-Track 5.x requirements, WSUS/Update Catalog workflow, GitLab CE approvals, VirusTotal ToS, Syft/Grype, Sigstore/cosign, Trivy compromise, CycloneDX ML-BOM, safetensors) from carried and unverified claims (CAPE, Apple codesign, osslsigncode, fickling/picklescan, binwalk/FirmAE, Keycloak specifics, MSRC CVRF/CSAF, GGUF, Docker Desktop/WSL2) |
 | 1.9 | 2026-08-02 | Security Architecture | Replaced Stage 11b's flat nightly/weekly recheck schedule with the age-based tapering cadence from `package-intake-architecture.md` v1.10 (daily 0–30 days, weekly through 180 days, monthly after); added a `recheck_tier()` example and updated Phase 5 rollout item 26 to match |
 | 1.10 | 2026-11-27 | Security Architecture | Replaced archived MinIO Community Edition (archived April 2026, AGPLv3) with SeaweedFS (Apache 2.0, S3 Versioning + Object Lock) and Garage (lightweight S3 for POCs); added S3 object-storage row to the licensing matrix; added Zip-Slip/symlink pre-extraction checks to Stage 6; added byte-level SHA-256 storage-integrity check to Stage 11b; renamed stack summary section to reflect licence assumptions |
+| 1.11 | 2026-12-08 | Security Architecture | Corrected the claim that no commercial platform provides Stage 11b-style recheck (ReversingLabs Spectra Assure revokes approved versions that later fail policy; Sonatype re-evaluates proxied components); added Sonatype Nexus Repository Pro+ (Oct 2026) to the Sonatype feature map; added Patch My PC, Socket Firewall, Endor Labs Package Firewall and Chainguard Libraries to the paid options table; added the OpenSSF Malicious Packages OSV feed as a free Stage 11b source; added Stage 2 tooling for blocking in-app auto-updaters; added 2026-12-08 live-verified references |
 
 > **9 architecture decisions are still open** and are not yet reflected as final in this document, including whether the tool choices below should be built as described, bought from commercial vendors, or partially replaced under a hybrid sourcing strategy — see [ADR-0012](adr/0012-build-vs-buy-vs-hybrid-sourcing-strategy.md) and [`enterprise-build-vs-buy-evaluation.md`](enterprise-build-vs-buy-evaluation.md). See [`adr/README.md`](adr/README.md) for the full register, or jump to [Open decisions](#open-decisions) at the bottom of this document.
 >
@@ -118,6 +119,15 @@ Key capabilities used:
 For proprietary binary downloads, allowlist specific vendor domains individually (e.g. `catalog.update.microsoft.com`, `download.adobe.com`) rather than broad TLD rules.
 
 Dependency-confusion prevention for open-source: allowlist required upstream registry domains; block requests where URL path matches an internal namespace directed at a public registry; log all denied requests to OpenSearch.
+
+### Blocking in-app auto-updaters on managed endpoints
+
+The intake pipeline and managed endpoints need separate egress rules. A vendor domain allowlisted for the pipeline's fetch identity should not automatically be reachable by the application's own updater on desktops and servers, because that updater bypasses intake entirely (the Notepad++ "Chrysalis" compromise was delivered this way — see `package-intake-architecture.md` Stage 2).
+
+- **Disable the updater in the deployment package.** Use Intune configuration profiles, Group Policy, or the vendor's enterprise settings. For Notepad++, ship the installer without the updater component or remove `updater\gup.exe` in the packaged install.
+- **Deny updater traffic at egress.** In Squid, apply the vendor update-host allowlist only to the pipeline's source IPs or authenticated proxy identity, and deny the same hosts for endpoint subnets.
+- **Detect bypass attempts.** Route Microsoft Defender for Endpoint or Sysmon network-connection events to OpenSearch and alert on known updater processes (`gup.exe`, `update.exe`, `AutoUpdater.exe`) connecting outbound, or on those executables appearing under `%TEMP%`.
+- **Record the control.** Add `self_updater` (yes/no) and `updater_disable_method` fields to the proprietary-artifact CMDB record.
 
 ### SSRF hardening
 
@@ -859,6 +869,8 @@ def recheck_malwarebazaar(sha256: str) -> bool:
     return resp.json().get("query_status") == "hash_found"
 ```
 
+**OpenSSF Malicious Packages feed** (free, Apache 2.0): a community-maintained repository of malicious open-source package reports in OSV format. Unlike MalwareBazaar it is keyed by ecosystem, package name and version rather than file hash, so it suits the Path A inventory. Clone or pull `github.com/ossf/malicious-packages` on each recheck run and match the `osv/` reports against the approved package list exported from Nexus; a match is treated like a MalwareBazaar hit (immediate suspension, then analyst review).
+
 **YARA re-scan with updated rulesets:** Pull binaries from Nexus and re-scan with the latest community YARA rules. Update rulesets from Elastic YARA rules, VirusTotal community rules, and other feeds on a weekly basis. A YARA rule published today for a campaign discovered this week will match binaries approved six months ago if those binaries were part of the same campaign.
 
 ```bash
@@ -1181,11 +1193,12 @@ Supporting:
 | Model card and lineage capture (Stage 5c) | Not natively supported — custom script always required | Custom script or dedicated model registry (MLflow) required regardless |
 | Malware intelligence (Stage 6) | IQ Server malware intelligence (AI + human threat intel) | Complements ClamAV/YARA; does not replace sandbox, hash lookups, or the model load-test harness |
 | Continuous CVE recheck (Stage 11a) | Sonatype Lifecycle continuous evaluation and notifications | Complements Dependency-Track; does not cover model artifacts |
-| Retroactive binary recheck (Stage 11b) | Not provided — custom scheduled job always required | Custom job always required regardless of commercial tooling |
+| Repository-tier malicious-component blocking (Stages 3, 6) | Nexus Repository Pro+ (announced 14 October 2026) brings Firewall's malicious-component blocking and quarantine into the repository; screens open source packages, AI models and MCP servers at request time | Directly relevant because this estate already runs Nexus Pro; the announcement does not name arbitrary vendor binaries, so Path B still needs this guide's tooling. Confirm the Pro-to-Pro+ upgrade path and whether IQ Server remains a separate licence |
+| Retroactive binary recheck (Stage 11b) | Partial — Sonatype re-evaluates components in proxied repositories as its intelligence changes, but only for the open-source ecosystems it covers | Custom job still required for proprietary binaries, firmware, AI models and the multi-source hash/YARA/OCSP checks in Stage 11b |
 | Pipeline tooling supply-chain integrity | Not provided — the platform vendor's own tooling is a separate trust question | Applies equally to Sonatype's own scanning components; canary self-audit still recommended |
 | Policy engine | IQ Server — 18 default policies + 30+ customisable rules | Unifies Stages 3–9 for open-source path; does not cover Path C |
 
-Note: Stage 11b retroactive binary recheck and the AI/ML model artifact path (Stages 4c/5c) are not provided by any current commercial repository or SCA platform surveyed for this document. Both require a custom scheduled job or pipeline script regardless of whether Sonatype Lifecycle, JFrog Xray, or another commercial tool is deployed.
+Note (corrected 2026-12-08): earlier versions of this note said no commercial platform provides Stage 11b-style retroactive recheck. That was too strong. Sonatype and JFrog re-evaluate components within their own package ecosystems, and ReversingLabs Spectra Assure revokes approved commercial-software versions that no longer meet policy (though copies already installed on devices are unaffected, so endpoint recall still needs separate tooling — see `enterprise-build-vs-buy-evaluation.md` § 7.4). What no single surveyed product provides is the combined recheck across every artifact class in this design — open-source packages, proprietary binaries, firmware and AI/ML models — using multiple hash-reputation sources, updated YARA rules and signing-certificate revocation. That combined job, and the AI/ML model path (Stages 4c/5c), still require custom work regardless of which commercial tools are deployed.
 
 ---
 
@@ -1203,6 +1216,11 @@ Note: Stage 11b retroactive binary recheck and the AI/ML model artifact path (St
 | Binary recheck / threat intel | **ReversingLabs TitaniumCloud** | Hash reputation, file analysis, and supply chain attack intelligence at commercial scale; replaces or augments VT + MalwareBazaar |
 | Binary recheck / threat intel | **Recorded Future** | Threat intelligence correlation including supply chain attack campaigns; IoC feeds for Stage 11b targeted recheck |
 | Proprietary final-binary assurance | **ReversingLabs Spectra Assure** | Analyses the final compiled binary without source, independent of the hash-reputation lookup above — a different ReversingLabs product line covering tampering/composition analysis and ServiceNow-integrated onboarding; see `enterprise-build-vs-buy-evaluation.md` § 7.4 |
+| Repository-tier malicious blocking | **Sonatype Nexus Repository Pro+** | Announced 14 October 2026; Firewall blocking and quarantine inside the repository for packages, AI models and MCP servers. Lowest-friction commercial option for this estate because Nexus Pro is already deployed — see `enterprise-build-vs-buy-evaluation.md` § 7.2 |
+| Windows third-party app patching | **Patch My PC** | Downloads from vendor mirrors, checks the vendor hash, scans with VirusTotal, and publishes through a signed catalog into Intune or ConfigMgr. A bought equivalent of Stages 4b and 6 for common Windows desktop apps — see `enterprise-build-vs-buy-evaluation.md` § 7.7 |
+| Developer package firewall | **Socket Firewall** | Install-time blocking of malware and policy violations; free CLI tier for npm, Python and Rust, enterprise proxy for more ecosystems — see `enterprise-build-vs-buy-evaluation.md` § 7.8 |
+| Developer package firewall | **Endor Labs Package Firewall** | Sits behind Artifactory as a remote repository or on endpoints via MDM; blocks malware, CVEs, licence violations, and new versions inside a cooldown window (a bought form of Stage 7) — see `enterprise-build-vs-buy-evaluation.md` § 7.8 |
+| Source-rebuilt open-source packages | **Chainguard Libraries** | npm, Maven and PyPI packages rebuilt from source with Sigstore signatures, signed SBOMs and SLSA L3 provenance; configured as an upstream of Nexus or Artifactory — see `enterprise-build-vs-buy-evaluation.md` § 7.8 |
 | General file/software ingress | **OPSWAT MetaDefender MFT / Core** | Multi-engine scanning, supervised release workflow, and archive/DLP handling for arbitrary files this guide's ClamAV/YARA path doesn't natively cover at enterprise scale — see `enterprise-build-vs-buy-evaluation.md` § 7.3 |
 | AI/ML model security | **Palo Alto Prisma AIRS AI Model Security** | Deserialization/backdoor/format scanning across Hugging Face, S3, and registry sources, beyond this guide's format-allowlist-plus-pickle-scan approach — see `enterprise-build-vs-buy-evaluation.md` § 7.6 |
 | Dynamic sandbox | **ANY.RUN** | Interactive browser-based sandbox; paid tiers for private analysis |
@@ -1386,6 +1404,19 @@ Per claim: independently checked against a live source, carried from a citation 
 | The March 2026 Trivy ecosystem compromise (malicious releases, hijacked GitHub Actions tags) is real and matches the description used to justify recommending Syft over Trivy | [Aqua Security / GitHub Advisory GHSA-69fq-xp46-6x23](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23) | Confirmed timeline, scope, and affected distribution channels |
 | CycloneDX supports a Machine Learning Bill of Materials capturing models, datasets, provenance, and lineage | [CycloneDX — ML-BOM](https://cyclonedx.org/capabilities/mlbom/) | Confirmed scope behind the `cyclonedx-python-lib` ML-BOM generation example in Stage 5c |
 | `safetensors` stores tensor data only, with no arbitrary-code execution surface | [Hugging Face — safetensors](https://huggingface.co/docs/safetensors/index) | Confirmed the format's stated design purpose behind the Stage 4c format-validation requirement |
+
+### Verified against a live source on 2026-12-08
+
+| Claim in this document | Source | What was confirmed |
+|---|---|---|
+| Nexus Repository Pro+ was announced on 14 October 2026 and screens open source packages, AI models and MCP servers at request time, blocking or quarantining them | [Sonatype press release](https://www.sonatype.com/press-releases/sonatype-unveils-nexus-repository-pro-plus) | Confirmed date, scope and quarantine behaviour. The release does not compare Pro+ with Pro or name generic binaries |
+| Spectra Assure approves commercial software against policy, publishes approved versions to an internal shelf and revokes versions that no longer meet policy; installed copies are not affected by revocation | [ReversingLabs secure software onboarding](https://www.reversinglabs.com/solutions/secure-software-onboarding) | Confirmed approval, shelf and revocation behaviour behind the corrected Stage 11b note |
+| Patch My PC checks vendor hashes, scans with VirusTotal and publishes through a code-signed catalog | [Patch My PC catalog security validation](https://patchmypc.com/security/pmpc-application-catalog-security-validation) | Confirmed the validation steps. No fixed publishing delay is described |
+| Socket Firewall wraps the package manager as a CLI (free for npm, Python, Rust) with an enterprise proxy option | [Socket Firewall](https://socket.dev/features/firewall) | Confirmed deployment modes and tiers |
+| Endor Labs Package Firewall integrates as an Artifactory remote repository or via MDM on endpoints, and can block new versions within a cooldown period | [Endor Labs — Introducing Package Firewall](https://www.endorlabs.com/learn/introducing-package-firewall) | Confirmed. Nexus integration is not mentioned on the page |
+| Chainguard Libraries are rebuilt from source with Sigstore signatures, signed SBOMs and SLSA L3 provenance, consumed as an upstream of Nexus or Artifactory | [Chainguard Libraries](https://chainguard.dev/libraries) | Confirmed. The page lists ecosystems inconsistently; the FAQ names npm, Maven and PyPI |
+| The OpenSSF Malicious Packages repository publishes reports in OSV format under Apache 2.0 | [OpenSSF malicious-packages](https://pkg.go.dev/github.com/ossf/malicious-packages) | Confirmed format and licence |
+| The Notepad++ compromise was delivered through the application's own updater (`gup.exe`) | [Help Net Security](https://www.helpnetsecurity.com/2026/02/02/2025-notepad-supply-chain-compromise/) | Confirmed the mechanism behind the Stage 2 auto-updater blocking guidance |
 
 ### Carried from `architecture-tooling-review.md`'s own citations
 
