@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Enterprise Package Intake and Approved Repository Architecture |
-| Version | 1.13 |
+| Version | 1.14 |
 | Status | Draft for review |
 | Owner | Security Architecture |
-| Last updated | 2026-11-27 |
+| Last updated | 2026-12-08 |
 
 ### Revision history
 
@@ -28,6 +28,7 @@
 | 1.11 | 2026-08-02 | Security Architecture | Added fast-detection precedent (`ua-parser-js`, ~4-hour exposure; PyTorch `torchtriton`, ~5-day exposure) to the Overview to justify the 0–30-day daily recheck tier; added real compromised-model-weight precedent for Path C (JFrog's 100+ malicious Hugging Face models; the PoisonGPT proof-of-concept), with all four claims added to References as verified this session |
 | 1.12 | 2026-08-02 | Security Architecture | Added recent high-profile precedent to the Overview: the Sept 2025 npm `chalk`/`debug` compromise, the Shai-Hulud self-propagating npm worm (Sept–Nov 2025, CISA alert), the March 2026 `axios`/`LiteLLM` compromises (the latter in the same wave as the Trivy compromise already cited in this document), the May 2026 "Megalodon" GitHub campaign (CISA alert), and two older canonical incidents (Polyfill.io 2024, 3CX 2023); all seven added to References with primary-source citations verified this session |
 | 1.13 | 2026-11-27 | Security Architecture | Added explicit archive-extraction safety controls (Zip-Slip `../` path traversal, absolute-path writes, symlink/hardlink escape, and special device/FIFO rejection) to Stage 6; added byte-level storage-integrity SHA-256 verification against the append-only intake ledger in Stage 9/10/11b (resolving H2 remnant); added `completeness` alongside `coverage` for partial vendor BOM evidence |
+| 1.14 | 2026-12-08 | Security Architecture | Added a Stage 2 control that blocks in-app auto-updaters on managed endpoints, so self-update channels cannot bypass intake (the Notepad++ "Chrysalis" compromise was delivered through the application's own updater, `gup.exe`); added detection guidance for updater processes contacting non-allowlisted hosts; pointed to `enterprise-build-vs-buy-evaluation.md` v1.3 for the December 2026 commercial and adjacent-initiative landscape; added the supporting source to References |
 
 > **9 architecture decisions are still open** and are not yet reflected as final in this document — controls described below may change once they're resolved. That includes the top-level question of whether this control model should be built as described, bought from commercial vendors, or built as a thin layer over bought components (see [ADR-0012](adr/0012-build-vs-buy-vs-hybrid-sourcing-strategy.md) and [`enterprise-build-vs-buy-evaluation.md`](enterprise-build-vs-buy-evaluation.md)). See [`adr/README.md`](adr/README.md) for the full register (what's decided, what isn't, and why), or jump to [Open decisions](#open-decisions) at the bottom of this document for the list scoped to this file.
 
@@ -649,6 +650,11 @@ Specific RPO/RTO targets and backup tooling are an implementation decision for P
   - Defend against DNS rebinding: re-resolve and re-validate the destination IP immediately before connecting, not only at allowlist-check time, and pin the connection to the validated IP rather than re-resolving mid-connection.
   - Enforce TLS certificate validation, hostname verification, connection timeouts, and a maximum redirect count.
   - Verify downloaded file magic bytes against the artifact type declared at intake; a mismatch is a signal worth flagging even before Stage 4 integrity checks run.
+- **Close the in-app auto-updater bypass.** Many desktop and server applications fetch their own updates directly from the vendor, outside this pipeline. That self-update channel skips every control in Stages 3 to 9, and it is exactly how the Notepad++ "Chrysalis" compromise reached victims: attackers who controlled the project's update hosting served trojanised updates through the built-in updater, `gup.exe`, to selected targets between June and December 2025 (see References). For every approved application that has its own updater:
+  - Disable the updater through managed configuration (Intune, Group Policy, or the application's enterprise settings) as part of the approved deployment package, so updates arrive only as new intake requests or through an approved patching channel.
+  - Deny the updater's update hosts at the egress layer for managed endpoints, even when the same vendor domain is allowlisted for the intake pipeline itself. The pipeline's fetch identity and endpoint traffic should be governed by separate allowlists.
+  - Alert when a known updater process (for example `gup.exe`, `update.exe`, `AutoUpdater.exe`) makes outbound connections, or when such an executable appears in a user's temporary folder. Either is a signal that the bypass is open.
+  - Record in the CMDB, for each proprietary product, whether it has a self-updater and how it is disabled, so the control can be audited.
 
 ### Stage 3 · Quarantine repository
 
@@ -919,6 +925,12 @@ This section states, per claim, whether it was independently checked against a l
 | In May 2026, the "Megalodon" campaign pushed 5,700+ malicious commits to 5,500+ GitHub repositories in a six-hour window using forged bot commit identities to inject credential-harvesting CI/CD workflows | [CISA — Supply Chain Compromises Impact Nx Console and GitHub Repositories](https://www.cisa.gov/news-events/alerts/2026/05/28/supply-chain-compromises-impact-nx-console-and-github-repositories), [SecurityWeek — Over 5,500 GitHub Repositories Infected in 'Megalodon' Supply Chain Attack](https://www.securityweek.com/over-5500-github-repositories-infected-in-megalodon-supply-chain-attack/) | Confirmed via a US government advisory plus independent security-press reporting on the commit count, repository count, and six-hour window |
 | The Polyfill.io compromise (disclosed June 2024) was a domain/account-ownership change, not a code compromise: an acquirer took over the CDN domain and GitHub account behind a JavaScript library embedded on 100,000–380,000+ sites and began serving malware through it | [Sonatype — Polyfill.io Supply Chain Attack Explained](https://www.sonatype.com/blog/polyfill.io-supply-chain-attack-hits-100000-websites-all-you-need-to-know), [The Hacker News — Polyfill[.]io Attack Impacts Over 380,000 Hosts](https://thehackernews.com/2024/07/polyfillio-attack-impacts-over-380000.html) | Confirmed the ownership-change mechanism, site-count estimates, and named affected sites (JSTOR, Intuit, World Economic Forum) |
 | The 2023 3CX DesktopApp compromise was a cascading double supply-chain attack: Lazarus Group compromised trading-software vendor Trading Technologies' X_Trader first, then used that foothold to backdoor legitimately signed 3CX installers | [Volexity — 3CX Supply Chain Compromise Leads to ICONIC Incident](https://www.volexity.com/blog/2023/03/30/3cx-supply-chain-compromise-leads-to-iconic-incident/), [Mandiant/Google Cloud — 3CX Software Supply Chain Compromise](https://cloud.google.com/blog/topics/threat-intelligence/3cx-software-supply-chain-compromise) | Confirmed the two-vendor cascading mechanism and Lazarus Group attribution via primary incident-response vendor writeups |
+
+### Verified against a live source on 2026-12-08
+
+| Claim in this document | Source | What was confirmed |
+|---|---|---|
+| The Notepad++ compromise was delivered through the application's own updater after attackers took over the project's shared hosting; before v8.8.8 the updater could be pointed at other download sources and before v8.8.9 it did not verify downloaded updates; recommended detections include `gup.exe` contacting hosts other than notepad-plus-plus.org and GitHub, and updater executables in `%TEMP%` | [Help Net Security — How state-sponsored attackers hijacked Notepad++ updates](https://www.helpnetsecurity.com/2026/02/02/2025-notepad-supply-chain-compromise/) | Confirmed the update-hijack mechanism, the June–December 2025 window, the East Asian telecom and financial-services targeting, and the detection guidance used for the Stage 2 auto-updater control. The article does not say whether the malicious updates were signed |
 
 ### Carried from `architecture-tooling-review.md`'s own citations
 

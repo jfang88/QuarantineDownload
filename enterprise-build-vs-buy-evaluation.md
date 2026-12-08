@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Enterprise Artifact Ingress: Build-versus-Buy Evaluation |
-| Version | 1.2 |
+| Version | 1.3 |
 | Status | Draft for architecture and procurement review |
 | Owner | Security Architecture |
-| Last updated | 2026-08-02 |
+| Last updated | 2026-12-08 |
 | Related documents | [`package-intake-architecture.md`](package-intake-architecture.md), [`solution-architecture-tooling.md`](solution-architecture-tooling.md), [`adr/README.md`](adr/README.md) |
 
 ### Revision history
@@ -18,6 +18,7 @@
 | 1.0 | 2026-08-02 | Security Architecture | Initial evaluation — requirements, risks, build/buy/hybrid comparison, vendor capability landscape, solution patterns, procurement tests, TCO model, recommended direction |
 | 1.1 | 2026-08-02 | Security Architecture | Linked this evaluation's recommendation to a formal decision record ([ADR-0012](adr/0012-build-vs-buy-vs-hybrid-sourcing-strategy.md)), since the "hybrid" direction in § 13 is this document's analysis, not yet a ratified decision |
 | 1.2 | 2026-08-02 | Security Architecture | Added a verification note to § 15 recording which vendor citations were independently spot-checked during the repository-wide references review, and which were carried as originally cited |
+| 1.3 | 2026-12-08 | Security Architecture | December 2026 market refresh: added Sonatype Nexus Repository Pro+ and the Sonatype air-gapped offering to § 7.2; added Spectra Assure's revocation behaviour and its recall limit to § 7.4; added Patch My PC (§ 7.7), developer package firewalls and source-rebuilt libraries (§ 7.8), and adjacent public-sector and community initiatives (§ 7.9); added a December 2026 note to the § 9 comparison; added live-verified 2026-12-08 references to § 15 |
 
 ## Purpose
 
@@ -413,6 +414,13 @@ Gaps and caveats:
 
 Best fit: enterprises already standardised on Nexus/Sonatype and prioritising package-consumption control.
 
+**December 2026 update:**
+
+- **Nexus Repository Pro+** was announced on 14 October 2026. It brings Sonatype Firewall's malicious-component blocking and policy enforcement into the repository itself, screening open source packages, AI models and MCP servers the moment a developer or AI agent requests them, and blocking or quarantining them automatically. A Nexus Repository Enterprise edition with the same protection was described as following "in the coming weeks".
+- For this estate, which already runs Nexus Repository Pro, Pro+ is the lowest-friction commercial route to the open-source parts of Stages 3, 5a and 6. It does not change the gaps above: the announcement names packages, containers, models and MCP servers, not arbitrary vendor binaries or firmware.
+- Additional procurement questions for § 12: the upgrade path and price from Pro to Pro+; whether IQ Server and Lifecycle remain separate licences; and whether quarantine re-evaluation covers components already cached before Pro+ is enabled.
+- Sonatype also markets a **Sonatype Air-Gapped Environment (SAGE)** offering for disconnected networks. Its feature list was not available on the page reviewed, so treat it as a lead to investigate rather than an assessed capability.
+
 ### 7.3 OPSWAT MetaDefender MFT and MetaDefender Core
 
 Strengths:
@@ -455,6 +463,8 @@ Gaps:
 
 Best fit: employee-requested commercial software, third-party product onboarding, procurement assurance and final-binary risk assessment.
 
+**December 2026 note:** the onboarding product publishes approved versions to an internal catalog ("shelf"), and the file employees install is the same file that was analysed. Versions that later stop meeting policy are revoked and leave the catalog immediately, but copies already installed on devices are not affected. This is a commercial form of this repository's Stage 11b retroactive recheck for commercial software, but endpoint recall still depends on deployment and CMDB tooling.
+
 ### 7.5 ServiceNow
 
 Strengths:
@@ -491,6 +501,46 @@ Gaps:
 - model approval, repository promotion, deployment inventory and recall still require surrounding platforms.
 
 Best fit: enterprises with material AI/ML model intake or internal model governance requirements.
+
+### 7.7 Patch My PC
+
+Strengths:
+
+- downloads third-party Windows application updates from the vendor's official mirror;
+- publishes an update only when its hash matches the vendor-released hash;
+- scans each binary with VirusTotal (55+ engines), falling back to Microsoft Defender for files over 650 MB;
+- publishes through a code-signed catalog that is imported only if the publisher is trusted;
+- integrates with Microsoft Intune and Configuration Manager.
+
+Gaps:
+
+- covers only applications in its catalog, and only Windows;
+- no fixed cooling-off period is described; updates are published continuously;
+- relies on vendor hashes and VirusTotal rather than final-binary composition or sandbox analysis;
+- no business request, approval or CMDB workflow of its own.
+
+Best fit: the Windows desktop third-party application sub-case of Path B (for example Notepad++, browsers, PDF readers), where a centrally managed patching channel also lets in-app updaters be disabled. The Notepad++ "Chrysalis" compromise reached victims through the application's own updater, so a managed channel plus disabled updaters removes that route.
+
+### 7.8 Developer package firewalls and source-rebuilt libraries
+
+These products overlap heavily with Sonatype and JFrog for the open-source path (Path A). They matter mainly as alternatives or complements if Nexus Pro+ is not adopted.
+
+- **Socket Firewall** wraps the package manager as a CLI that checks each download against Socket's threat intelligence and blocks malware, suspicious behaviour and policy violations. The free tier covers npm, Python and Rust for local use; the enterprise tier adds a central proxy, more ecosystems (Maven, Ruby, NuGet) and organisation-wide telemetry.
+- **Endor Labs Package Firewall** sits either behind a private registry (configured as a JFrog Artifactory remote repository) or on endpoints and CI runners via MDM. It blocks known malware, vulnerable and licence-violating packages, and new versions inside a cooldown window — a bought form of this repository's Stage 7. Nexus integration is not mentioned in its launch material.
+- **Chainguard Libraries** takes a different approach: it rebuilds open-source libraries from their source repositories rather than trusting registry-published artifacts, and ships each with Sigstore signatures, a signed SBOM and SLSA Level 3 provenance. It is consumed as an upstream source of Nexus, Artifactory or Cloudsmith. Coverage is currently npm, Maven and PyPI.
+
+Gaps common to all three: open-source packages only, no proprietary-binary or firmware coverage, and no business approval or CMDB workflow.
+
+### 7.9 Adjacent initiatives (not products)
+
+Other organisations are building controlled-intake capabilities in the open. None is a product this enterprise can buy, but each is a useful reference design or data source.
+
+| Initiative | What it is | Relevance to this design |
+|---|---|---|
+| **US Army Project Gatekeeper** (launched 23 October 2026) | An isolated cloud sandbox where vendors submit commercial software to be run through standardised Army security tools, including an AI assessment, receiving a pass or detailed failure feedback within minutes. Aims to cut approval times from up to nine months to minutes | Closest public analogue to Stages 6–8 run as a self-service service. Shows a regulator-grade organisation treating fast, automated, evidence-producing intake as achievable without lowering the security bar |
+| **DoD Platform One Iron Bank** | The DoD's hardened container repository. Onboarding requires a hardening manifest with checksums for every downloaded resource, a build on an approved base image, CI scanning, written justification of unfixable findings, peer review by a container hardening team, and continuous monitoring after publication | A mature, long-running implementation of quarantine → evidence → reviewed promotion → continuous monitoring for containers. Its findings-justification tracker is a good model for this design's waiver and exception records |
+| **OpenSSF Malicious Packages** | A community repository of malicious open-source package reports in OSV format, Apache 2.0 licensed | Free, machine-readable feed for Stage 11b on the open-source path; complements hash-based sources such as MalwareBazaar |
+| **Sonatype on air-gapped intake** (August 2026) | An argument that an air gap controls the path software takes but not what it contains, so every crossing should be an explicit, recorded admission decision with composition analysis and SBOM evidence | Independent statement of this design's core premise, useful when briefing leadership |
 
 ## 8. Commercial solution patterns
 
@@ -619,6 +669,8 @@ Legend:
 | Continuous reassessment | Custom | Strong within platform | Strong within platform | Re-scan supported | Strong version assessment | Strong |
 | Cross-product recall and remediation | Custom | External | External | External | Partial through ServiceNow | Enterprise integration required |
 | Air-gap/high-assurance file transfer | Strong if engineered | Product-dependent | Product-dependent | Strong | Product-dependent | Strong with selected products |
+
+**December 2026 note:** the table predates § 7.7–7.9. Patch My PC would score *Strong* for vendor-hash and multi-engine checks on Windows desktop applications and *External* for most other rows. The developer package firewalls in § 7.8 score similarly to the JFrog and Sonatype columns for package blocking, but *External* for arbitrary software, final-binary analysis, CMDB linkage and recall. Nexus Repository Pro+ strengthens the Sonatype column's quarantine and pre-download blocking rows without changing its gaps.
 
 ## 10. Build-versus-buy decision criteria
 
@@ -789,6 +841,8 @@ Adopt a **hybrid enterprise architecture** as the working recommendation.
 
 **Verification note (2026-08-02):** two of the vendor-documentation links below — the Palo Alto Prisma AIRS AI Model Security page and the JFrog Curation rollout overview — were independently spot-checked against their live content during the repository-wide references review, and both matched the capability claims made about them in § 7. The remaining links in this section were not re-fetched in that pass; they're carried as originally cited when this document was authored. Treat them as good-faith citations rather than independently re-confirmed ones until checked.
 
+**Verification note (2026-12-08):** the links in the new "December 2026 additions" list at the end of this section were each fetched live while writing v1.3, and the § 7 text added in v1.3 reflects only what those pages said. Where a page did not support a claim (for example, the features of Sonatype's air-gapped offering), the text says so.
+
 ### Standards and guidance
 
 - [Microsoft Secure Supply Chain Consumption Framework](https://www.microsoft.com/en-us/securityengineering/sdl/s2c2f)
@@ -812,3 +866,18 @@ Adopt a **hybrid enterprise architecture** as the working recommendation.
 - [ServiceNow Service Catalog request fulfilment](https://www.servicenow.com/docs/r/servicenow-platform/service-catalog/request-fulfillment.html)
 - [Palo Alto Prisma AIRS AI Model Security](https://docs.paloaltonetworks.com/ai-runtime-security/ai-model-security/model-security-to-secure-your-ai-models)
 - [Palo Alto AI Model Security supported sources and scanning](https://docs.paloaltonetworks.com/ai-runtime-security/ai-model-security/model-security-to-secure-your-ai-models/get-started-with-ai-model-security/scanning-models)
+
+### December 2026 additions (verified live 2026-12-08)
+
+- [Sonatype — Nexus Repository Pro+ announcement](https://www.sonatype.com/press-releases/sonatype-unveils-nexus-repository-pro-plus)
+- [Sonatype — An air gap doesn't remove the supply chain](https://www.sonatype.com/blog/an-air-gap-doesnt-remove-the-supply-chain.-it-makes-every-crossing-a-decision)
+- [ReversingLabs secure software onboarding](https://www.reversinglabs.com/solutions/secure-software-onboarding)
+- [JFrog Curation waiver requests](https://jfrog.com/help/r/curation-how-to-use-curation-waiver-requests-to-unblock-packages)
+- [Patch My PC catalog security validation](https://patchmypc.com/security/pmpc-application-catalog-security-validation)
+- [Socket Firewall](https://socket.dev/features/firewall)
+- [Endor Labs — Introducing Package Firewall](https://www.endorlabs.com/learn/introducing-package-firewall)
+- [Chainguard Libraries](https://chainguard.dev/libraries)
+- [Breaking Defense — Army's Project Gatekeeper](https://breakingdefense.com/2026/10/armys-project-gatekeeper-aims-to-cut-software-approval-times-from-months-to-minutes/)
+- [Iron Bank verification process](https://docs-ironbank.dso.mil/quickstart/verification/)
+- [OpenSSF Malicious Packages](https://pkg.go.dev/github.com/ossf/malicious-packages)
+- [Help Net Security — Notepad++ update hijack](https://www.helpnetsecurity.com/2026/02/02/2025-notepad-supply-chain-compromise/)
