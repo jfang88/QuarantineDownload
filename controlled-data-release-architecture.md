@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | Document title | Controlled Operational Data Release and Cross-Domain Transfer — Reference Architecture |
-| Version | 0.3 |
+| Version | 0.4 |
 | Status | Draft for architecture and security review |
 | Owner | Security Architecture |
-| Last updated | 2026-11-27 |
+| Last updated | 2026-12-08 |
 | Related documents | [`package-intake-architecture.md`](package-intake-architecture.md), [`controlled-data-release-tooling.md`](controlled-data-release-tooling.md), [`controlled-data-release-poc.md`](controlled-data-release-poc.md), [ADR-0013](adr/0013-separate-ingress-and-data-release-control-planes.md), [ADR-0014](adr/0014-controlled-data-release-sourcing-strategy.md), [ADR-0015](adr/0015-data-release-evidence-store-boundary.md) |
 
 ### Revision history
@@ -18,6 +18,7 @@
 | 0.1 | 2026-08-10 | Security Architecture | Initial controlled operational-data release and cross-domain transfer reference architecture |
 | 0.2 | 2026-08-10 | Security Architecture | Reconciled ADR/sourcing/evidence boundaries; clarified vendor-return routing; added private-inspection, human-assisted portal, disconnected-transfer, forensic chain-of-custody/legal-hold, source-provenance, and evidence-minimisation requirements |
 | 0.3 | 2026-11-27 | Security Architecture | Added explicit Zip-Slip (`../` path traversal), absolute-path, symlink/hardlink escape, and special device-node protections to `NFR-SEC-DR-024` and Section 14; noted CDR (Content Disarm and Reconstruction) + inspection as the target release path for `FR-DR-038` ordinary vendor-return files |
+| 0.4 | 2026-12-08 | Security Architecture | Added the Sonatype "every crossing is a decision" framing quote with its source to Section 1 |
 
 > **Status: draft reference architecture, not a deployed control environment.** This document defines a sibling control plane to the package/software intake architecture. It covers outbound and cross-domain movement of operational data such as logs, traces, crash dumps, packet captures, configuration extracts, diagnostic bundles, database extracts, and troubleshooting files. It does not authorise a transfer merely by describing it; implementation, policy approval, data classification, legal/privacy requirements, and operational ownership remain required.
 
@@ -48,6 +49,10 @@ The primary risks are therefore different. The principal questions are:
 8. **If the material is incident or forensic evidence, can the original bytes and collection provenance be preserved without weakening the releasable-data controls?**
 
 This architecture answers those questions through a dedicated **controlled data release** lifecycle rather than treating logs and diagnostic files as another package-intake artifact class.
+
+> "An Air Gap Doesn't Remove the Supply Chain. It Makes Every Crossing a Decision." — Tom Tapley, Sonatype, 20 August 2026 ([source](https://www.sonatype.com/blog/an-air-gap-doesnt-remove-the-supply-chain.-it-makes-every-crossing-a-decision))
+
+Sonatype wrote that about software coming into air-gapped networks. The same holds in the other direction: every movement of operational data out of a protected zone is a disclosure decision, and this architecture makes it an explicit, approved and recorded one.
 
 ---
 
